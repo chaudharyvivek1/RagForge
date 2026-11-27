@@ -1,0 +1,60 @@
+{
+  "name": "ragforge",
+  "version": "1.2.0",
+  "private": true,
+  "description": "RagForge \u2014 a segmented vector database for RAG: JSON segments, IVF routing, payload index, hybrid BM25, int8/1-bit quantisation, durable writes. Zero runtime dependencies.",
+  "main": "dist/src/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "server": "node dist/src/server.js",
+    "demo": "node dist/src/cli.js demo --out data",
+    "bench": "node dist/bench/bench.js",
+    "test": "node dist/test/smoke.js",
+    "start": "node dist/src/server.js",
+    "prod": "node dist/src/server.js --dir data --port 8080",
+    "test:prod": "node --expose-gc dist/test/production.js",
+    "scale": "node dist/test/scale.js --rows 400000 --dim 128 --segments 16 --nlist 64",
+    "verify": "npm run build && npm test && npm run test:prod",
+    "bench:matrix": "node dist/bench/matrix.js --phase sweep --rows 200000 --dim 128 --shape clustered",
+    "bench:features": "node dist/bench/matrix.js --phase features --rows 200000 --dim 128",
+    "bench:shapes": "node dist/bench/matrix.js --phase shapes --rows 50000 --dim 128",
+    "bench:report": "node dist/bench/matrix.js --report",
+    "eval": "node dist/bench/eval.js --dir data --queries eval.jsonl"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "22.9.0",
+    "typescript": "5.6.3"
+  },
+  "license": "MIT",
+  "keywords": [
+    "rag",
+    "vector-database",
+    "vector-search",
+    "embeddings",
+    "ivf",
+    "bm25",
+    "hybrid-search",
+    "quantisation",
+    "typescript",
+    "nodejs"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaudharyvivek1/RagForge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chaudharyvivek1/RagForge/issues"
+  },
+  "homepage": "https://github.com/chaudharyvivek1/RagForge#readme",
+  "author": "Vivek Chaudhary",
+  "files": [
+    "dist/src",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md"
+  ]
+}

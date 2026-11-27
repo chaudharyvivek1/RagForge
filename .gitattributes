@@ -1,0 +1,9 @@
+* text=auto eol=lf
+
+*.vec binary
+*.i8  binary
+*.b1  binary
+*.png binary
+*.jpg binary
+
+package-lock.json -diff

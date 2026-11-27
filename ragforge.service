@@ -1,0 +1,36 @@
+# /etc/systemd/system/ragforge.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ragforge
+[Unit]
+Description=ragforge vector database
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ragforge
+Group=ragforge
+WorkingDirectory=/opt/ragforge
+EnvironmentFile=/etc/ragforge/env
+ExecStart=/usr/bin/node /opt/ragforge/dist/src/server.js
+Restart=always
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# harden: the server only needs its data directory
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ragforge
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitNOFILE=65535
+
+# memory ceiling: the index lives in RAM, so size this to data + 30%
+MemoryMax=4G
+
+[Install]
+WantedBy=multi-user.target
