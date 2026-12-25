@@ -1,0 +1,457 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tuning: which setting is optimal, and the numbers behind it · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="tuning">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Tuning: which setting is optimal, and the numbers behind it</h1>
+<p>Every claim here is measured by <code>bench/matrix.ts</code> on this 2-vCPU / 2 GB box, with
+recall compared against a full float32 scan of the same corpus. Raw tables:
+<code>docs/BENCHMARKS.md</code>. Reproduce any row with the command printed above its table.</p>
+<p>The one-line answer: <strong>plain float32 with <code>topCells</code> ≈ 2–4 is the fastest thing
+here at ≥ 95 % recall.</strong> Quantisation is a memory decision, not a speed one, in
+Node. Sort and hybrid are the expensive features. Worker threads only pay off on
+real cores.</p>
+<hr>
+<h2>1. Read this before trusting any default</h2>
+<p>Same code, same parameters, four different data distributions — 50 000 × 128,
+<code>topCells=8</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>shape</th>
+<th>float32 recall@10</th>
+<th>int8 + rescore</th>
+<th>binary + rescore</th>
+<th>what it means</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>clustered</td>
+<td>100 % @ 5.4 ms</td>
+<td>100 % @ 5.8 ms</td>
+<td>68 % @ 2.1 ms</td>
+<td>the friendly case</td>
+</tr>
+<tr>
+<td>isotropic</td>
+<td><strong>43.7 %</strong> @ 5.0 ms</td>
+<td>43.7 %</td>
+<td>21.7 %</td>
+<td>no cluster structure → the router cannot prune</td>
+</tr>
+<tr>
+<td>skewed</td>
+<td>99 % @ 7.9 ms</td>
+<td>99 %</td>
+<td><strong>5 %</strong></td>
+<td>binary collapses when a few dims dominate</td>
+</tr>
+<tr>
+<td>near-duplicate</td>
+<td>100 % @ 4.7 ms</td>
+<td>100 %</td>
+<td>100 % @ 2.3 ms</td>
+<td>binary is excellent here</td>
+</tr>
+</tbody></table></div>
+<p>Two conclusions that no default can paper over:</p>
+<ul>
+<li><strong>The router sets the recall ceiling, not the codes.</strong> On isotropic data every
+code type lands on the same 43.7 %: the true neighbours are spread across all
+cells, so pruning loses them before scoring starts. If your embeddings look
+isotropic, raise <code>topCells</code> (or use <code>exact</code>) — changing quantisation will not
+help.</li>
+<li><strong>Binary quantisation is data-dependent, not a free 32×.</strong> It needs a centred,
+high-dimensional distribution, which is exactly what Qdrant&#39;s documentation
+says: &quot;only efficient for high-dimensional vectors and requires a centered
+distribution of vector components&quot;. The skewed corpus here is the
+counter-example: 5 % recall.</li>
+</ul>
+<h2>2. <code>topCells</code> is the dial</h2>
+<p>200 000 × 128, clustered, float32:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>topCells</th>
+<th>rows scored</th>
+<th>% corpus</th>
+<th>p50</th>
+<th>recall@10</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>2</td>
+<td>6 436</td>
+<td>3.2 %</td>
+<td><strong>4.45 ms</strong></td>
+<td>98.0 %</td>
+</tr>
+<tr>
+<td>4</td>
+<td>12 675</td>
+<td>6.3 %</td>
+<td>7.67 ms</td>
+<td>98.5 %</td>
+</tr>
+<tr>
+<td>8</td>
+<td>25 014</td>
+<td>12.5 %</td>
+<td>15.30 ms</td>
+<td>99.7 %</td>
+</tr>
+<tr>
+<td>16</td>
+<td>49 855</td>
+<td>24.9 %</td>
+<td>26.15 ms</td>
+<td>100 %</td>
+</tr>
+<tr>
+<td>32</td>
+<td>99 959</td>
+<td>50.0 %</td>
+<td>49.71 ms</td>
+<td>100 %</td>
+</tr>
+</tbody></table></div>
+<p>Cost is linear in rows scored, and recall saturates fast. <strong>Start at 2–4 and only
+raise it if your measured recall is short of target.</strong> This matches the published
+guidance for IVF in general: probes are the speed/recall dial, and returns
+diminish quickly past a small multiple of the default — Timescale&#39;s tuning guide
+makes the same point (&quot;a third of the auto value gives ~0.90 recall at several
+times the throughput&quot;).</p>
+<h2>3. Quantisation: memory, not speed</h2>
+<p>int8, 200 000 × 128, <code>topCells=4</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>rescore</th>
+<th>p50</th>
+<th>recall@10</th>
+<th>candidates repaired</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0 (off)</td>
+<td>9.80 ms</td>
+<td>94.2 %</td>
+<td>0</td>
+</tr>
+<tr>
+<td>32</td>
+<td><strong>9.74 ms</strong></td>
+<td>98.5 %</td>
+<td>32</td>
+</tr>
+<tr>
+<td>128</td>
+<td>11.83 ms</td>
+<td>98.5 %</td>
+<td>128</td>
+</tr>
+<tr>
+<td>512</td>
+<td>17.03 ms</td>
+<td>98.5 %</td>
+<td>512</td>
+</tr>
+</tbody></table></div>
+<ul>
+<li>int8 costs <strong>25–40 % more time</strong> than float32 for the same recall on this box
+(9.74 ms at its default rescore of 32, against 7.67 ms for float32 at the same
+<code>topCells</code>), and buys <strong>4× less vector memory</strong>. That is the trade: RAM, not
+latency.</li>
+<li>32 candidates is enough to repair int8 at 128 dims. Deeper is waste — hence the
+default of 32 for int8 segments.</li>
+<li>Why int8 is not <em>faster</em> here, when Qdrant reports a 4× speedup: their kernel
+uses a CPU SIMD instruction on 8-bit integers. V8 has no such thing, and
+<code>Int8Array</code> element access is measurably slower per element than
+<code>Float32Array</code> (0.86–0.89× in a micro-benchmark). Same idea, different engine.</li>
+</ul>
+<p>Binary, 200 000 × 128, <code>topCells=4</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>rescore</th>
+<th>p50</th>
+<th>recall@10</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>2.85 ms</td>
+<td>9.8 %</td>
+</tr>
+<tr>
+<td>32</td>
+<td>3.25 ms</td>
+<td>30.3 %</td>
+</tr>
+<tr>
+<td>128</td>
+<td>4.65 ms</td>
+<td>68.7 %</td>
+</tr>
+<tr>
+<td>512</td>
+<td>10.95 ms</td>
+<td>98.5 %</td>
+</tr>
+</tbody></table></div>
+<p>Binary needs a <strong>very</strong> deep rescore at 128 dims — deep enough that it is slower
+than plain float32 with <code>topCells=2</code> (4.45 ms). It only wins where the codes are
+almost as informative as the vectors: near-duplicate corpora (100 % recall at
+2.3 ms, half the float32 time) and high-dimensional models. Qdrant&#39;s own sweep
+agrees on the mechanism: binary without rescoring is 53–77 % accurate, with
+rescoring 97–99 %, and 3× oversampling is their starting point — with the caveat
+that lower-dimensional models gain far less.</p>
+<p><strong>So:</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>your constraint</th>
+<th>use</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>default, best latency at high recall</td>
+<td><code>quantize: &#39;off&#39;</code>, <code>topCells: 2–4</code></td>
+</tr>
+<tr>
+<td>RAM is the problem (4× smaller)</td>
+<td><code>int8</code> codes, <code>rescore: 32</code></td>
+</tr>
+<tr>
+<td>near-duplicate or ≥ 768-dim embeddings, RAM critical</td>
+<td><code>binary</code>, <code>rescore: 512+</code>, verify recall first</td>
+</tr>
+<tr>
+<td>you need exact answers</td>
+<td><code>exact: true</code>, <code>quantize: &#39;off&#39;</code></td>
+</tr>
+</tbody></table></div>
+<h2>4. Feature costs (200 000 × 128, k=10)</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operation</th>
+<th>p50</th>
+<th>vs baseline</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>search, k=1 / 10 / 100</td>
+<td>12.2 / 13.3 / 13.0 ms</td>
+<td><code>k</code> barely matters — the scan dominates</td>
+</tr>
+<tr>
+<td>+ equality filter</td>
+<td>15.3 ms</td>
+<td>+15 %</td>
+</tr>
+<tr>
+<td>+ range filter</td>
+<td>13.5 ms</td>
+<td>+2 %</td>
+</tr>
+<tr>
+<td>+ logical <code>$and</code>/<code>$or</code></td>
+<td>20.5 ms</td>
+<td>+54 %</td>
+</tr>
+<tr>
+<td>+ <code>$regex</code> on text</td>
+<td>15.7 ms</td>
+<td>+18 %</td>
+</tr>
+<tr>
+<td>+ a 1 %-selective filter</td>
+<td><strong>8.9 ms</strong></td>
+<td><strong>−33 %</strong> — rows that fail the filter are never scored</td>
+</tr>
+<tr>
+<td>+ sort by payload</td>
+<td>55.9 ms</td>
+<td>+320 % (collects and orders every routed row)</td>
+</tr>
+<tr>
+<td>+ hybrid (BM25 + vector)</td>
+<td>37.7 ms</td>
+<td>+183 %</td>
+</tr>
+<tr>
+<td>+ MMR</td>
+<td>11.9 ms</td>
+<td>−11 % (reorders 40 candidates, no extra scan)</td>
+</tr>
+<tr>
+<td>offset 500</td>
+<td>24.1 ms</td>
+<td>+81 % (deeper pool)</td>
+</tr>
+<tr>
+<td>exact full scan</td>
+<td>85.6 ms</td>
+<td>6.4× baseline — this is the ground-truth cost</td>
+</tr>
+</tbody></table></div>
+<p>Practical reading:</p>
+<ul>
+<li><strong>Selective filters are free money.</strong> They skip scoring, so a 1 % filter is
+<em>faster</em> than no filter. Filter first, always.</li>
+<li><strong>Sort is the expensive feature.</strong> It has to see every routed row. Keep sorted
+queries off hot paths, or narrow them with a filter (51.7 ms with a filter vs
+55.9 ms without — the filter pays for itself by shrinking the collected set).</li>
+<li><strong>Hybrid costs a full BM25 pass</strong> over each touched segment. Worth it for
+keyword recall, not worth it for every query.</li>
+</ul>
+<h2>5. Concurrency and workers</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>setup</th>
+<th>throughput</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 process, 8 concurrent clients</td>
+<td>61 qps</td>
+</tr>
+<tr>
+<td>2 worker threads, same load</td>
+<td>43 qps</td>
+</tr>
+</tbody></table></div>
+<p>Worker threads <strong>lose</strong> on this box: two vCPUs are SMT siblings sharing one core&#39;s
+execution units, and the scan is bound by per-element work. The same test on
+independent cores is the only way to know for your hardware — measure before you
+enable <code>--workers</code>. The feature exists for real multi-core machines, where shards
+run genuinely in parallel.</p>
+<h2>6. Writes</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operation</th>
+<th>throughput</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>upsert (batches of 500, int8 codes)</td>
+<td>~4 400 docs/s</td>
+</tr>
+<tr>
+<td>delete by filter (tombstones)</td>
+<td>~132 000 rows/s</td>
+</tr>
+<tr>
+<td>cold load, 200 000 × 128</td>
+<td>2.3 s, 807 MB RSS</td>
+</tr>
+</tbody></table></div>
+<p>Writes are dominated by segment building (k-means over the new rows), so batch
+them: 500-doc batches amortise the centroid work, single-doc upserts do not.
+Deletes are just tombstone writes and are cheap; <code>compact</code> is where the space
+comes back.</p>
+<h2>7. When to shard</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>corpus</th>
+<th>bytes/vector (float32 + int8)</th>
+<th>nodes at ~2 GB of vectors</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1e6</td>
+<td>640 B</td>
+<td>1</td>
+</tr>
+<tr>
+<td>1e8</td>
+<td>640 B</td>
+<td>~30</td>
+</tr>
+<tr>
+<td>1e9</td>
+<td>640 B</td>
+<td>~300</td>
+</tr>
+<tr>
+<td>1e12</td>
+<td>640 B</td>
+<td>~298 000</td>
+</tr>
+</tbody></table></div>
+<p>Below ~1M vectors, one process with no index at all is competitive — the same
+finding raggio reports from their 553k benchmark (&quot;don&#39;t index below ~1M
+vectors&quot;). Between 1M and 100M, this design&#39;s IVF cells do the work on one box.
+Past that, shard by directory and put a router in front; a trillion vectors is a
+distributed-systems problem (3 PB in float32), not a tuning problem.</p>
+<h2>8. A tuning procedure that works</h2>
+<ol>
+<li>Build a directory from your <strong>real embeddings</strong> (<code>cli ingest</code>).</li>
+<li>Measure recall at your target <code>k</code> against <code>exact: true</code> on 50 held-out queries
+— NVIDIA&#39;s tuning guide is explicit that ground truth plus held-out queries is
+the only honest baseline.</li>
+<li>Sweep <code>topCells</code> ∈ {2, 4, 8, 16} and pick the smallest that meets your recall
+target. Exploratory search tolerates 0.8; near-exact retrieval wants 0.95+.</li>
+<li>Only then decide quantisation, and only if RAM forces it: <code>int8</code> for a
+predictable 4×, <code>binary</code> for 32× on near-duplicate or high-dimensional data.</li>
+<li>Re-tune after changing the embedding model, the corpus, or the hardware —
+every number above moved when any of those changed.</li>
+</ol>
+<pre><code class="language-bash">node dist/bench/matrix.js --phase sweep --rows 200000 --dim 128 --shape clustered
+node dist/bench/matrix.js --report
+</code></pre>
+<h2>Sources</h2>
+<ul>
+<li>NVIDIA cuVS, <em>Tuning Indexes</em> — IVF knobs (lists, probes, quantisation,
+refinement), tune against exact ground truth, validate on held-out queries.</li>
+<li>Timescale pg_vectorsearch, <code>docs/tuning.md</code> — defaults target ~0.95 recall@10;
+a third of the automatic probe count gives ~0.90 at several times the
+throughput.</li>
+<li>raggio, <em>Vector indexing</em> — measured IVF vs flat scan at 553k and 2.2M:
+indexing is not worth it below ~1M vectors; large filtered searches can get
+slower with IVF.</li>
+<li>Qdrant, <em>Quantization</em> — scalar is 4× with under ~1 % error; binary is 32× and
+needs rescoring, 3× oversampling as a starting point, and only suits
+high-dimensional, centred distributions.</li>
+<li>EnterpriseDB, <em>Measuring recall</em> — how to measure recall honestly; the target
+depends on the use case (0.8 exploratory, 0.95+ near-exact).</li>
+</ul>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/TUNING.md">Edit docs/TUNING.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

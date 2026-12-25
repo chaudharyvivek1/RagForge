@@ -1,5 +1,7 @@
 # RagForge
 
+**Docs site:** <https://chaudharyvivek1.github.io/RagForge/> — every markdown file in this repository, rendered as a website (`docs/`).
+
 [![CI](https://github.com/chaudharyvivek1/RagForge/actions/workflows/ci.yml/badge.svg)](https://github.com/chaudharyvivek1/RagForge/actions/workflows/ci.yml)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![node: 20 | 22](https://img.shields.io/badge/node-20%20%7C%2022-brightgreen.svg)](package.json)

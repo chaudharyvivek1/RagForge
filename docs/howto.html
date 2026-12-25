@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>How to use it · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="howto">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>How to use it</h1>
+<p>Recipes, in the order you will need them. Each one is runnable.</p>
+<ol>
+<li><a href="#1-build-an-index-from-your-own-embeddings">Build an index from your own embeddings</a></li>
+<li><a href="#2-serve-it">Serve it</a></li>
+<li><a href="#3-query-it">Query it</a></li>
+<li><a href="#4-keep-it-in-sync">Keep it in sync</a></li>
+<li><a href="#5-tune-it">Tune it</a></li>
+<li><a href="#6-deploy-it">Deploy it</a></li>
+<li><a href="#7-back-it-up-restore-it-upgrade-it">Back it up, restore it, upgrade it</a></li>
+<li><a href="#8-troubleshoot">Troubleshoot</a></li>
+</ol>
+<hr>
+<h2>1. Build an index from your own embeddings</h2>
+<p>The database stores vectors plus a payload. It never calls an embedding model, so
+whatever produced the vectors is your choice — the only rule is that every vector
+has the same length.</p>
+<h3>From a Python pipeline</h3>
+<pre><code class="language-python">import json, numpy as np
+from sentence_transformers import SentenceTransformer
+
+model = SentenceTransformer(&quot;BAAI/bge-base-en-v1.5&quot;)   # 768 dims
+chunks = [c for c in load_your_corpus()]               # list of dicts
+
+with open(&quot;corpus.jsonl&quot;, &quot;w&quot;) as f:
+    for batch_start in range(0, len(chunks), 512):
+        batch = chunks[batch_start:batch_start + 512]
+        vecs = model.encode([c[&quot;text&quot;] for c in batch], normalize_embeddings=True)
+        for c, v in zip(batch, vecs):
+            f.write(json.dumps({
+                &quot;id&quot;: c[&quot;id&quot;],
+                &quot;text&quot;: c[&quot;text&quot;],                       # keeps BM25 hybrid working
+                &quot;vector&quot;: [round(float(x), 6) for x in v],
+                &quot;meta&quot;: {&quot;source&quot;: c[&quot;source&quot;], &quot;lang&quot;: c[&quot;lang&quot;], &quot;year&quot;: c[&quot;year&quot;]},
+            }) + &quot;\n&quot;)
+</code></pre>
+<p>Normalise the vectors yourself (<code>normalize_embeddings=True</code>). The index normalises
+again when the metric is cosine, so doing it twice is harmless — but an
+unnormalised vector from a <em>dot-product</em> model must stay unnormalised, so set
+<code>--metric dot</code> in that case.</p>
+<pre><code class="language-bash">node dist/src/cli.js ingest --in corpus.jsonl --out /var/lib/ragforge --batch 5000
+</code></pre>
+<p><code>--batch</code> is docs per segment. 5 000–20 000 is a good range: small segments give
+faster incremental upserts, large ones give cheaper routing.</p>
+<h3>From Node</h3>
+<pre><code class="language-ts">import { VectorStore } from &#39;ragforge&#39;;
+
+const store = await VectorStore.open({ dir: &#39;data&#39; });
+const docs = rows.map((r) =&gt; ({ id: r.id, text: r.text, meta: { lang: r.lang } }));
+const vectors = new Float32Array(rows.length * 768);
+rows.forEach((r, i) =&gt; vectors.set(r.embedding, i * 768));
+
+await store.upsert(docs, vectors, { quantize: &#39;int8&#39;, dim: 768 });
+</code></pre>
+<h3>Rebuilding an existing directory</h3>
+<p>If you edited segment files by hand or copied a partial directory:</p>
+<pre><code class="language-bash">node dist/src/cli.js reindex --dir /var/lib/ragforge     # rebuild manifest.json from segments/
+</code></pre>
+<hr>
+<h2>2. Serve it</h2>
+<pre><code class="language-bash">node dist/src/server.js --dir /var/lib/ragforge --port 8080 --workers 0
+</code></pre>
+<p>With auth and limits:</p>
+<pre><code class="language-bash">RAGFORGE_KEYS=&#39;{&quot;sk_live_abc&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;rps&quot;:200},&quot;sk_dash&quot;:{&quot;scope&quot;:&quot;ro&quot;,&quot;rps&quot;:50}}&#39; \
+  node dist/src/server.js --dir /var/lib/ragforge --port 8080
+</code></pre>
+<p>Or from a config file (<code>--config ragforge.json</code>), or with Docker:</p>
+<pre><code class="language-bash">docker compose up -d --build     # mounts ./data, reads .env
+</code></pre>
+<p>Startup prints the shape of what it loaded:</p>
+<pre><code>ragforge listening on http://0.0.0.0:8080  segments=16 rows=200000 dim=128 metric=cosine workers=1 auth=on loadMs=2267.9
+</code></pre>
+<hr>
+<h2>3. Query it</h2>
+<h3>Vector search</h3>
+<pre><code class="language-bash">curl -s localhost:8080/search -H &#39;content-type: application/json&#39; -d &#39;{
+  &quot;vector&quot;: [0.013, -0.041, ...],
+  &quot;k&quot;: 5,
+  &quot;filter&quot;: { &quot;lang&quot;: &quot;en&quot;, &quot;year&quot;: { &quot;$gte&quot;: 2022 } },
+  &quot;select&quot;: [&quot;id&quot;, &quot;text&quot;]
+}&#39;
+</code></pre>
+<h3>Hybrid (semantic + keywords)</h3>
+<p>Send both. <code>hybrid</code> is the weight on the vector score; 0.5 is a reasonable start
+for short queries.</p>
+<pre><code class="language-json">{ &quot;vector&quot;: [...], &quot;text&quot;: &quot;gst refund policy&quot;, &quot;hybrid&quot;: 0.6, &quot;k&quot;: 10 }
+</code></pre>
+<h3>Keyword-first (no embedding)</h3>
+<pre><code class="language-json">{ &quot;text&quot;: &quot;invoice 2024&quot;, &quot;hybrid&quot;: 0.2, &quot;k&quot;: 10 }
+</code></pre>
+<p><code>text</code> alone also produces a hashed bag-of-words vector, so you always get
+results. Treat that as a fallback, not as semantic search.</p>
+<h3>Paginate</h3>
+<pre><code class="language-json">{ &quot;vector&quot;: [...], &quot;k&quot;: 20, &quot;offset&quot;: 40, &quot;rescore&quot;: 128 }
+</code></pre>
+<p>Pages are prefixes of one big page while <code>offset + k &lt;= rescore</code>.</p>
+<h3>Browse by a field</h3>
+<pre><code class="language-json">{ &quot;vector&quot;: [...], &quot;sort&quot;: &quot;year:desc&quot;, &quot;k&quot;: 20, &quot;filter&quot;: { &quot;lang&quot;: &quot;en&quot; } }
+</code></pre>
+<p>The vector still comes back in <code>score</code>, but the order is the sort spec.</p>
+<h3>Count without scoring</h3>
+<pre><code class="language-json">{ &quot;filter&quot;: { &quot;year&quot;: { &quot;$gte&quot;: 2022 } } }
+</code></pre>
+<h3>Batches</h3>
+<pre><code class="language-json">{ &quot;k&quot;: 5, &quot;queries&quot;: [ { &quot;vector&quot;: [...] }, { &quot;text&quot;: &quot;refund&quot;, &quot;filter&quot;: { &quot;lang&quot;: &quot;en&quot; } } ] }
+</code></pre>
+<hr>
+<h2>4. Keep it in sync</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>change</th>
+<th>how</th>
+<th>cost</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>new documents</td>
+<td><code>POST /upsert</code> with docs + vectors</td>
+<td>one segment build (~4 400 docs/s measured)</td>
+</tr>
+<tr>
+<td>payload change</td>
+<td><code>POST /update</code> with <code>ids</code> or <code>filter</code></td>
+<td>rewrites the touched segment file</td>
+</tr>
+<tr>
+<td>different vector for a doc</td>
+<td>upsert a new doc, delete the old id</td>
+<td>one build</td>
+</tr>
+<tr>
+<td>remove documents</td>
+<td><code>POST /delete</code> with <code>ids</code> or <code>filter</code></td>
+<td>tombstone write (~132 000 rows/s)</td>
+</tr>
+<tr>
+<td>reclaim space</td>
+<td><code>node dist/src/cli.js compact --dir data</code></td>
+<td>rewrites + merges; run it off-peak</td>
+</tr>
+</tbody></table></div>
+<p>Re-embedding is always &quot;write new, delete old&quot;: vectors live in immutable
+segments, so there is no in-place vector update.</p>
+<hr>
+<h2>5. Tune it</h2>
+<ol>
+<li>Build from your real embeddings.</li>
+<li>Measure recall honestly:</li>
+</ol>
+<pre><code class="language-bash">node dist/bench/matrix.js --phase sweep --rows 200000 --dim 768 --shape clustered
+node dist/bench/matrix.js --report        # -&gt; docs/BENCHMARKS.md
+</code></pre>
+<ol start="3">
+<li>Pick <code>topCells</code> from the recall table (start at 2–4).</li>
+<li>Only then consider quantisation — it buys memory, not speed, in Node.</li>
+<li>Re-tune when the embedding model, corpus or hardware changes.</li>
+</ol>
+<p>Full reasoning and the measured numbers: <code>docs/TUNING.md</code>.</p>
+<hr>
+<h2>6. Deploy it</h2>
+<h3>Docker</h3>
+<pre><code class="language-bash">cp .env.example .env      # set RAGFORGE_KEYS, RAGFORGE_DIR
+docker compose up -d --build
+curl -s localhost:8080/ready
+</code></pre>
+<p>The image runs as a non-root user, keeps data on a volume, and has a
+<code>HEALTHCHECK</code> on <code>/health</code>.</p>
+<h3>systemd</h3>
+<pre><code class="language-bash">sudo useradd -r -s /usr/sbin/nologin ragforge
+sudo mkdir -p /var/lib/ragforge /etc/ragforge &amp;&amp; sudo chown ragforge:ragforge /var/lib/ragforge
+sudo cp ragforge.service /etc/systemd/system/
+sudo cp .env.example /etc/ragforge/env &amp;&amp; sudo chmod 600 /etc/ragforge/env
+sudo systemctl daemon-reload &amp;&amp; sudo systemctl enable --now ragforge
+</code></pre>
+<p>The unit runs unprivileged with <code>ProtectSystem=strict</code>, a single writable path,
+and <code>MemoryMax</code> — size that at roughly your vector bytes + 30 %.</p>
+<h3>Behind a proxy</h3>
+<p>Terminate TLS at nginx/caddy/ALB and keep the app on a private port:</p>
+<pre><code class="language-nginx">location /v1/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_set_header x-request-id $request_id;
+    proxy_read_timeout 30s;
+}
+</code></pre>
+<h3>Probes and metrics</h3>
+<pre><code class="language-yaml">livenessProbe:  { httpGet: { path: /health, port: 8080 } }
+readinessProbe: { httpGet: { path: /ready,  port: 8080 } }
+</code></pre>
+<p>Scrape <code>/metrics</code> (Prometheus text) for <code>ragforge_queries_total</code>,
+<code>ragforge_query_ms_total</code>, <code>ragforge_live_rows</code>, <code>ragforge_responses_total{status}</code>.</p>
+<hr>
+<h2>7. Back it up, restore it, upgrade it</h2>
+<pre><code class="language-bash"># snapshot while running: segments are immutable, the manifest is renamed atomically
+tar czf ragforge-$(date +%F).tgz -C /var/lib ragforge
+
+# restore
+sudo systemctl stop ragforge
+sudo tar xzf ragforge-2026-11-27.tgz -C /var/lib
+sudo systemctl start ragforge
+</code></pre>
+<p>Upgrades are a binary swap and a restart; the manifest is versioned and unknown
+fields are preserved. To reindex without downtime, build a second directory,
+start a second process on another port, flip the proxy, stop the first.</p>
+<hr>
+<h2>8. Troubleshoot</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>symptom</th>
+<th>likely cause</th>
+<th>fix</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>recall much lower than the benchmark</td>
+<td>your embeddings are isotropic, or <code>topCells</code> too low</td>
+<td>raise <code>topCells</code>; check <code>timings.scanned</code></td>
+</tr>
+<tr>
+<td><code>timings.mode</code> is <code>float32</code> but you asked for <code>binary</code></td>
+<td>the segment has no <code>.b1</code> codes</td>
+<td>rebuild with <code>--quantize binary</code></td>
+</tr>
+<tr>
+<td>search returns fewer hits than <code>k</code></td>
+<td>filter too selective, or most rows deleted</td>
+<td>check <code>count</code> with the same filter</td>
+</tr>
+<tr>
+<td>429s</td>
+<td>per-key <code>rps</code></td>
+<td>raise <code>rps</code>, or batch with <code>/search/batch</code></td>
+</tr>
+<tr>
+<td>503 on <code>/ready</code></td>
+<td>segments failed to load</td>
+<td>read the startup log line; run <code>cli stats</code></td>
+</tr>
+<tr>
+<td>memory keeps growing</td>
+<td>many small segments from upserts</td>
+<td><code>cli compact</code>, then restart</td>
+</tr>
+<tr>
+<td>slow sorted queries</td>
+<td><code>sort</code> collects every routed row</td>
+<td>add a filter, or lower <code>sortLimit</code></td>
+</tr>
+<tr>
+<td>slow first query after start</td>
+<td>cold page cache</td>
+<td>warm with a few queries, or raise the readiness delay</td>
+</tr>
+<tr>
+<td><code>manifest.json</code> not found</td>
+<td>wrong <code>--dir</code></td>
+<td><code>--dir</code> must contain <code>manifest.json</code></td>
+</tr>
+<tr>
+<td>a write failed with ENOENT on a <code>.tmp</code> file</td>
+<td>two processes writing one directory</td>
+<td>one writer per directory — that is the contract</td>
+</tr>
+</tbody></table></div>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/HOWTO.md">Edit docs/HOWTO.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

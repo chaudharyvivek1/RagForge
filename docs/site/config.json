@@ -1,0 +1,11 @@
+{
+  "name": "RagForge",
+  "tagline": "A segmented vector database for RAG, in TypeScript.",
+  "description": "Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies \u2014 Node's own http, fs and worker_threads.",
+  "repo": "chaudharyvivek1/RagForge",
+  "accent": "#eab308",
+  "language": "TypeScript",
+  "license": "MIT",
+  "maxDepth": 2,
+  "maxPages": 60
+}

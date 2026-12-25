@@ -1,0 +1,1236 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>RagForge — A segmented vector database for RAG, in TypeScript.</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="index">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <section class="hero">
+  <p class="eyebrow">TypeScript · MIT · 11 pages</p>
+  <h1>RagForge</h1>
+  <p class="lead">Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">Repository on GitHub ↗</a>
+    <a class="btn" href="docs-index.html">Browse all 11 pages</a>
+  </div>
+</section><article class="md">
+<p><a href="https://github.com/chaudharyvivek1/RagForge/actions/workflows/ci.yml"><img src="https://github.com/chaudharyvivek1/RagForge/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/chaudharyvivek1/RagForge/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license: MIT"></a>
+<a href="https://github.com/chaudharyvivek1/RagForge/blob/main/package.json"><img src="https://img.shields.io/badge/node-20%20%7C%2022-brightgreen.svg" alt="node: 20 | 22"></a>
+<a href="https://github.com/chaudharyvivek1/RagForge/blob/main/package.json"><img src="https://img.shields.io/badge/runtime%20deps-0-brightgreen.svg" alt="runtime deps: 0"></a>
+<a href="testing.html"><img src="https://img.shields.io/badge/tests-90-brightgreen.svg" alt="tests: 90"></a>
+<a href="https://github.com/chaudharyvivek1/RagForge/blob/main/SECURITY.md"><img src="https://img.shields.io/badge/security-policy-blue.svg" alt="security policy"></a></p>
+<p>A segmented vector database for RAG, in TypeScript. Data lives in plain JSON files on
+disk; one Node process serves many concurrent queries on one port. Zero runtime
+dependencies (Node&#39;s own <code>http</code>, <code>fs</code> and <code>worker_threads</code>).</p>
+<p>Built for the shape you described: <strong>a folder of JSON files, a router that decides
+which files to open for a query, and math on top of what comes back.</strong></p>
+<pre><code>                      ┌──────────────────────────────────────────┐
+   POST /search  ───► │ 1. embed query (or take your vector)     │
+   {vector|text, k}   │ 2. route: score every segment&#39;s centroids│
+                      │    -&gt; pick segment files + cells         │
+                      │ 3. scan only those rows (float32 dot)    │
+                      │ 4. per-segment top-k, then merge         │
+                      │ 5. fuse (vector + BM25) / MMR / filter   │
+                      │ 6. hydrate docs, return hits + timings   │
+                      └──────────────────────────────────────────┘
+                             │            │            │
+                        seg-0000.json  seg-0001.json  seg-0002.json
+                        (docs + vectors + cells)
+</code></pre>
+<h2>Documentation</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>document</th>
+<th>what is in it</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>README.md</strong> (this file)</td>
+<td>what it is, quick start, data format, architecture summary, limits</td>
+</tr>
+<tr>
+<td><a href="howto.html">docs/HOWTO.md</a></td>
+<td>recipes: build an index from your embeddings, serve, query, sync, deploy, back up, troubleshoot</td>
+</tr>
+<tr>
+<td><a href="api.html">docs/API.md</a></td>
+<td>every endpoint, every search option, the filter and sort DSL, the library API, error table</td>
+</tr>
+<tr>
+<td><a href="implementation.html">docs/IMPLEMENTATION.md</a></td>
+<td>file map, on-disk format, query pipeline, kernels, IVF build, write paths, invariants, how to extend</td>
+</tr>
+<tr>
+<td><a href="comparison.html">docs/COMPARISON.md</a></td>
+<td>side-by-side tables: this engine vs other databases, every parameter vs every other parameter, ready-made configurations, step-by-step query flow, glossary</td>
+</tr>
+<tr>
+<td><a href="durability.html">docs/DURABILITY.md</a></td>
+<td>what survives a power cut or <code>kill -9</code>, the fsync chain, <code>cli repair</code>, backup folder + verified restore</td>
+</tr>
+<tr>
+<td><a href="security.html">docs/SECURITY.md</a></td>
+<td>tenant-bound keys, hashed keys, audit log, transport defaults, what is <em>not</em> covered, hardening checklist</td>
+</tr>
+<tr>
+<td><a href="audit.html">docs/AUDIT.md</a></td>
+<td>response to three external reviews: each concern checked against the source and tests, what was already true, what was a real gap and what changed</td>
+</tr>
+<tr>
+<td><a href="tuning.html">docs/TUNING.md</a></td>
+<td>which setting is optimal and the measurements behind it</td>
+</tr>
+<tr>
+<td><a href="benchmarks.html">docs/BENCHMARKS.md</a></td>
+<td>generated tables: 4 data shapes, topCells × quantisation grid, rescore depth, per-feature cost</td>
+</tr>
+<tr>
+<td><a href="testing.html">docs/TESTING.md</a></td>
+<td>all 71 checks documented one by one, with what a failure would mean</td>
+</tr>
+</tbody></table></div>
+<h2>Quick start</h2>
+<pre><code class="language-bash">npm install          # typescript + @types/node only
+npm run build
+
+npm run demo         # writes ./data : 5000 docs, 128 dims, 5 segment files
+npm run server       # http://localhost:8080
+
+curl -s localhost:8080/health
+
+curl -s localhost:8080/search \
+  -H &#39;content-type: application/json&#39; \
+  -d &#39;{&quot;text&quot;:&quot;invoice payment gst&quot;,&quot;k&quot;:5}&#39;
+</code></pre>
+<p>Run the checks and the benchmark:</p>
+<pre><code class="language-bash">npm test                                    # 42 correctness checks (store, codes, workers, HTTP)
+npm run test:prod                           # 48 adversarial checks: fuzz, races, crash, soak, index, tenant, lock, backup
+npm run scale                               # build 400k vectors and measure load, RAM, latency
+node dist/bench/bench.js --count 100000 --dim 128 --segments 10
+</code></pre>
+<h2>Data layout</h2>
+<pre><code>data/
+  manifest.json          router table: one entry per segment (rows, nlist, centroids)
+  segments/
+    seg-0000.json        docs + vectors + cells for one segment
+    seg-0000.vec         optional float32 sidecar (little-endian, row-major)
+    seg-0001.json
+  trash/                 segments parked by `compact`
+</code></pre>
+<p><code>manifest.json</code> is small and lets the router choose segments without opening them.
+Each segment is self-contained: open it and you have everything needed to search it.</p>
+<h3>Segment file format</h3>
+<pre><code class="language-jsonc">{
+  &quot;id&quot;: &quot;seg-0000&quot;,
+  &quot;version&quot;: 1,
+  &quot;dim&quot;: 128,
+  &quot;metric&quot;: &quot;cosine&quot;,          // cosine | dot | euclidean
+  &quot;count&quot;: 10000,
+  &quot;normalized&quot;: true,          // vectors are already unit length (cosine)
+  &quot;cells&quot;: [                   // the segment&#39;s own coarse quantiser (IVF)
+    { &quot;c&quot;: [0.03, -0.11, ...], &quot;ids&quot;: [0, 7, 19, ...] },   // centroid + local rows
+    ...
+  ],
+  &quot;vectors&quot;: [[0.01, ...], ...],  // omitted when &quot;vectorsFile&quot; is set
+  &quot;vectorsFile&quot;: &quot;seg-0000.vec&quot;,  // float32 binary, 4 bytes per value
+  &quot;codesFile&quot;: &quot;seg-0000.i8&quot;,     // int8 codes, 1 byte per value (optional)
+  &quot;quantScale&quot;: 0.0028,           // the float that code 127 stands for
+  &quot;bitsFile&quot;: &quot;seg-0000.b1&quot;,      // 1-bit codes, 32 values per int32 (optional)
+  &quot;bitsPerRow&quot;: 4,                // int32 words per row in bitsFile
+  &quot;docs&quot;: [                       // parallel to vectors: docs[i] &lt;-&gt; vectors[i]
+    { &quot;id&quot;: &quot;doc-0000001&quot;, &quot;text&quot;: &quot;invoice gst refund&quot;, &quot;meta&quot;: { &quot;lang&quot;: &quot;en&quot; } }
+  ]
+}
+</code></pre>
+<p>Write it by hand, by script, or with <code>cli ingest</code>. Vectors are optional in the sense
+that a segment without <code>cells</code> still works: cells are rebuilt at load time.</p>
+<p><code>docs[].meta</code> is free-form JSON and is what <code>filter</code> queries match against.</p>
+<h2>How a query runs</h2>
+<ol>
+<li><strong>Prepare.</strong> Cosine metrics normalise the query once, so scoring is a bare dot
+product. (Everything stored was normalised at write time.)</li>
+<li><strong>Route.</strong> Score the query against every segment&#39;s centroids (a few thousand dot
+products, no I/O). Pick the segment files, then inside each pick the closest
+<code>topCells</code> cells. The union of their row ids is the scan list. This is the
+&quot;which file do I look at next&quot; step, and it is why a query touches ~8% of the
+corpus instead of 100%.</li>
+<li><strong>Scan.</strong> Rows are one contiguous <code>Float32Array</code> per segment, so scanning is
+linear memory reads with an unrolled dot product. A bounded min-heap keeps the
+top <code>k</code> per segment with zero allocation per row.</li>
+<li><strong>Merge.</strong> Candidates from all segments are merged.</li>
+<li><strong>Math.</strong> Optional hybrid fusion (vector score + BM25, both min-max normalised),
+optional MMR for diversity, metadata filters, <code>minScore</code>.</li>
+<li><strong>Hydrate.</strong> Docs are attached, timings returned.</li>
+</ol>
+<h2>Filters, sorting, paging (portable by design)</h2>
+<p>Filters and sort specs are <strong>plain JSON</strong> — no builder objects, no server-side
+state, no code to port. The same object works in an HTTP body, a queue message, a
+config file or a function call, and <code>GET /filters</code> publishes the grammar so a
+client can discover it at runtime. <code>POST /filters/validate</code> checks a spec without
+running a query.</p>
+<pre><code class="language-json">{ &quot;lang&quot;: &quot;en&quot; }
+{ &quot;year&quot;: { &quot;$gte&quot;: 2020, &quot;$lt&quot;: 2025 } }
+{ &quot;tags&quot;: { &quot;$in&quot;: [&quot;ai&quot;, &quot;ml&quot;] } }
+{ &quot;text&quot;: { &quot;$regex&quot;: &quot;^invoice&quot;, &quot;$options&quot;: &quot;i&quot; } }
+{ &quot;meta.source.url&quot;: { &quot;$startsWith&quot;: &quot;https&quot; } }
+{ &quot;$and&quot;: [ { &quot;lang&quot;: &quot;en&quot; }, { &quot;$or&quot;: [ { &quot;year&quot;: 2024 }, { &quot;pinned&quot;: true } ] } ] }
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>group</th>
+<th>operators</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>compare</td>
+<td><code>$eq $ne $gt $gte $lt $lte</code> (numbers, numeric strings, ISO dates)</td>
+</tr>
+<tr>
+<td>membership</td>
+<td><code>$in $nin $all</code></td>
+</tr>
+<tr>
+<td>presence</td>
+<td><code>$exists $size $type</code></td>
+</tr>
+<tr>
+<td>text</td>
+<td><code>$regex</code> + <code>$options</code>, <code>$contains</code>, <code>$startsWith</code>, <code>$endsWith</code></td>
+</tr>
+<tr>
+<td>logical</td>
+<td><code>$and $or $nor $not</code></td>
+</tr>
+</tbody></table></div>
+<p>Fields are <code>id</code>, <code>text</code>, <code>meta</code>, or any meta key; dotted paths (<code>meta.a.b</code>) walk
+into nested objects. Shorthands: <code>{&quot;k&quot;: v}</code> is <code>$eq</code>, <code>{&quot;k&quot;: [a, b]}</code> is <code>$in</code>.</p>
+<p>Sorting takes a string, a list, or objects, and is validated before any scanning:</p>
+<pre><code class="language-json">&quot;sort&quot;: &quot;year:desc&quot;
+&quot;sort&quot;: [&quot;year:desc&quot;, &quot;score:asc&quot;]
+&quot;sort&quot;: [{ &quot;field&quot;: &quot;meta.year&quot;, &quot;order&quot;: &quot;desc&quot; }]
+</code></pre>
+<p>Missing values always sort last in both directions, and ties break on <code>id</code>, so
+pages never shuffle between requests. <code>offset</code> + <code>k</code> paginate both score-ranked
+and sorted queries.</p>
+<p>Projection trims the response: <code>&quot;select&quot;: [&quot;id&quot;, &quot;text&quot;, &quot;meta.lang&quot;]</code> returns
+only those fields (handy when payloads are big and the client only needs an id).</p>
+<p>Cost of each on 100 000 × 128 dims (single process, k=10):</p>
+<pre><code>search (baseline)                 7.3 ms
+search + filter                   9.1 ms    (+25%)
+search + select                   7.1 ms    (+0%)
+search + sort                     17.8 ms   (collects and orders the routed rows)
+count with filter                 13.0 ms   (100k rows, no scoring)
+</code></pre>
+<p>Sorting is the expensive one because it must see every routed row rather than the
+top-k. On a sorted query the vector score stops being the ranking key and
+<code>timings.mode</code> still tells you which code path scanned.</p>
+<h2>Delete and update</h2>
+<p>Segments are immutable, so deletes are <strong>tombstones</strong>: a small <code>seg-XXXX.del</code>
+file listing dead rows. Nothing is rewritten, readers see the change on the next
+request, and a restart keeps it. <code>POST /delete</code> takes ids or a filter:</p>
+<pre><code class="language-bash">curl -s localhost:8080/delete -H &#39;authorization: Bearer $KEY&#39; \
+  -d &#39;{&quot;filter&quot;: {&quot;year&quot;: {&quot;$lt&quot;: 2020}}}&#39;
+</code></pre>
+<p><code>compact</code> reclaims the space: it rewrites each segment without its dead rows
+(and merges small segments while it is there). Run it on a schedule, or after a
+large batch delete.</p>
+<pre><code class="language-bash">node dist/src/cli.js compact --dir data --min 5000     # purge tombstones + merge
+node dist/src/cli.js compact --dir data --purge false  # merge only
+</code></pre>
+<p><code>POST /update</code> changes payload (and <code>text</code>) without touching vectors — for a
+different vector, upsert a new doc and delete the old one. A <code>null</code> value removes
+a key: <code>{&quot;ids&quot;: [&quot;doc-1&quot;], &quot;meta&quot;: {&quot;stale&quot;: null, &quot;reviewed&quot;: true}}</code>.</p>
+<h2>Quantisation (4x or 32x less vector memory)</h2>
+<p>The float32 copy is always written. On top of it a segment can carry a quantised
+sidecar, which the scan uses for the coarse pass and then corrects by rescoring
+the best candidates against the float32 copy.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>mode</th>
+<th>file</th>
+<th>bytes per 128-dim row</th>
+<th>scan</th>
+<th>recall</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>none</td>
+<td>–</td>
+<td>512</td>
+<td>dot product</td>
+<td>exact</td>
+</tr>
+<tr>
+<td><code>int8</code> (default)</td>
+<td><code>.i8</code></td>
+<td>128</td>
+<td>integer dot</td>
+<td>equal to float32 after rescoring</td>
+</tr>
+<tr>
+<td><code>binary</code></td>
+<td><code>.b1</code></td>
+<td>16</td>
+<td>Hamming + popcount</td>
+<td>depends on your embeddings</td>
+</tr>
+</tbody></table></div>
+<pre><code class="language-bash">node dist/src/cli.js demo --out data --quantize int8     # default
+node dist/src/cli.js demo --out data --quantize binary   # 32x smaller
+node dist/src/cli.js demo --out data --quantize false    # float32 only
+</code></pre>
+<p>Per query: <code>{&quot;vector&quot;: [...], &quot;k&quot;: 10, &quot;rescore&quot;: 128, &quot;quantize&quot;: &quot;auto&quot;}</code></p>
+<ul>
+<li><code>quantize</code> — <code>auto</code> (default: use whatever codes the segment has), <code>binary</code>,
+<code>int8</code>, or <code>off</code> (force the exact float32 path).</li>
+<li><code>rescore</code> — how many merged candidates get rescored exactly (default 128,
+clamped up to <code>k</code>; <code>0</code> disables rescoring). One pass over the merged list, so
+the cost does not grow with the number of segments a query touched.
+<code>timings.rescored</code> reports what actually ran, and <code>timings.mode</code> reports which
+path the coarse pass used.</li>
+</ul>
+<p>The store rescoring step <strong>drops</strong> the candidates it did not rescore, on purpose:
+a binary score (<code>dim - 2*hamming</code>) lives on a different scale from a cosine
+score, so leaving approximate candidates in the list would let them outrank
+exact ones.</p>
+<h3>What the numbers say</h3>
+<p>Measured on this box, 100 000 × 128 dims, 10 segments, <code>k=10</code>, 20 out-of-
+distribution queries (see &quot;Measured&quot; for the full run):</p>
+<pre><code>mode                  p50      recall@10
+float32               6.05 ms    76.5%
+int8 (no rescore)     6.13 ms    76.5%
+int8 + rescore 128    6.39 ms    76.5%
+binary (no rescore)   1.61 ms     5.0%
+binary + rescore 128  2.04 ms     8.5%
+</code></pre>
+<ul>
+<li><strong>int8 buys memory, not speed.</strong> It halves nothing on the clock — the scan is
+bound by per-element work in V8, and <code>Int8Array</code> element access is actually
+<em>slower</em> per element than <code>Float32Array</code> (measured 0.86-0.89x). What it does
+buy is 4x less vector memory and disk for the codes, with identical results
+after rescoring. That is the right default: same answers, a quarter of the RAM.</li>
+<li><strong>binary buys speed, but only on friendly embeddings.</strong> The Hamming scan is
+3.8x faster (1.61 ms vs 6.05 ms), but on this synthetic corpus the sign bits
+carry almost no ranking information at 128 dims, so recall collapsed to 5-8%.
+At 256 dims with tight clusters it recovered to 97% — equal to float32 — once
+the rescore pool was wide enough (2000). It is opt-in for that reason: it pays
+off on high-dimensional models with strong per-dimension sign structure, and
+only when you can afford a wide rescore. Measure on your own embeddings.</li>
+</ul>
+<h2>HTTP API</h2>
+<p>One port, JSON in / JSON out, CORS open, keep-alive on, 1024 concurrent requests
+before it returns 503.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Body / query</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>GET</td>
+<td><code>/health</code></td>
+<td>–</td>
+<td>liveness only, no store access</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/ready</code></td>
+<td>–</td>
+<td><code>503</code> until segments are loaded (use for k8s probes)</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/stats</code></td>
+<td>–</td>
+<td>rows, live rows, deleted rows, bytes, load time, uptime</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/segments</code></td>
+<td>–</td>
+<td>the router table</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/segment/:id</code></td>
+<td><code>?offset=0&amp;limit=20</code></td>
+<td>preview the docs in one segment</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/metrics</code></td>
+<td>–</td>
+<td>Prometheus text: requests, responses, queries, rows, uptime</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/filters</code></td>
+<td>–</td>
+<td>the filter + sort grammar, versioned</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/filters/validate</code></td>
+<td><code>{filter, sort?}</code></td>
+<td><code>200 {valid:true}</code> or <code>400</code> with the exact path</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/search</code></td>
+<td><code>{vector?, text?, k, offset?, filter?, sort?, select?, ...}</code></td>
+<td>one query</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/search/batch</code></td>
+<td><code>{queries:[...], k}</code></td>
+<td>up to 4096 queries, one round trip</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/count</code></td>
+<td><code>{filter?}</code></td>
+<td>rows matching a filter, no scoring</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/upsert</code></td>
+<td><code>{docs:[...], vectors:[[...]], quantize?}</code></td>
+<td>appends a new segment</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/update</code></td>
+<td>`{ids?</td>
+<td>filter?, meta?, text?, replaceMeta?}`</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/delete</code></td>
+<td>`{ids?</td>
+<td>filter?}`</td>
+</tr>
+</tbody></table></div>
+<p><code>/search</code> options:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>vector</code></td>
+<td>–</td>
+<td>query embedding; must be <code>dim</code> long</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>–</td>
+<td>used for BM25, and for a hashed bag-of-words vector if <code>vector</code> is absent</td>
+</tr>
+<tr>
+<td><code>k</code></td>
+<td>10</td>
+<td>hits to return (max 1000)</td>
+</tr>
+<tr>
+<td><code>topCells</code></td>
+<td><code>max(2, 10% of nlist)</code></td>
+<td>cells scanned per segment — the recall/speed knob</td>
+</tr>
+<tr>
+<td><code>topSegments</code></td>
+<td>all</td>
+<td>limit how many segment files to open</td>
+</tr>
+<tr>
+<td><code>exact</code></td>
+<td>false</td>
+<td>ignore routing, scan everything (ground truth)</td>
+</tr>
+<tr>
+<td><code>hybrid</code></td>
+<td>1</td>
+<td>weight of the vector score when <code>text</code> is present (0..1)</td>
+</tr>
+<tr>
+<td><code>mmr</code></td>
+<td>0</td>
+<td>MMR lambda for diversity (0 = off)</td>
+</tr>
+<tr>
+<td><code>filter</code></td>
+<td>–</td>
+<td>metadata filter object</td>
+</tr>
+<tr>
+<td><code>minScore</code></td>
+<td>–</td>
+<td>drop hits below this score</td>
+</tr>
+<tr>
+<td><code>includeVectors</code></td>
+<td>false</td>
+<td>echo candidate vectors</td>
+</tr>
+<tr>
+<td><code>quantize</code></td>
+<td><code>auto</code></td>
+<td><code>auto</code>, <code>binary</code>, <code>int8</code>, <code>off</code> — which codes to scan with</td>
+</tr>
+<tr>
+<td><code>rescore</code></td>
+<td>128</td>
+<td>candidates rescored in float32 (clamped up to <code>k</code>, 0 = off)</td>
+</tr>
+<tr>
+<td><code>offset</code></td>
+<td>0</td>
+<td>skip this many ranked hits</td>
+</tr>
+<tr>
+<td><code>sort</code></td>
+<td>–</td>
+<td><code>&quot;year:desc&quot;</code>, list of keys, or <code>[{field, order}]</code></td>
+</tr>
+<tr>
+<td><code>sortLimit</code></td>
+<td>20000</td>
+<td>rows collected for a sorted query; <code>truncated: true</code> when hit</td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td>–</td>
+<td>keep only these doc fields</td>
+</tr>
+</tbody></table></div>
+<p>Filters are plain JSON:</p>
+<pre><code class="language-json">{ &quot;lang&quot;: &quot;en&quot; }
+{ &quot;year&quot;: { &quot;$gte&quot;: 2020, &quot;$lt&quot;: 2025 } }
+{ &quot;tags&quot;: { &quot;$in&quot;: [&quot;ai&quot;, &quot;ml&quot;] } }
+{ &quot;text&quot;: { &quot;$contains&quot;: &quot;invoice&quot; } }
+</code></pre>
+<p>Response:</p>
+<pre><code class="language-json">{
+  &quot;hits&quot;: [
+    { &quot;id&quot;: &quot;doc-0000001&quot;, &quot;score&quot;: 0.93, &quot;vectorScore&quot;: 0.93, &quot;segment&quot;: &quot;seg-0002&quot;,
+      &quot;doc&quot;: { &quot;id&quot;: &quot;doc-0000001&quot;, &quot;text&quot;: &quot;...&quot;, &quot;meta&quot;: { &quot;lang&quot;: &quot;en&quot; } } }
+  ],
+  &quot;timings&quot;: { &quot;route&quot;: 0.4, &quot;scan&quot;: 5.1, &quot;rescore&quot;: 0.3, &quot;merge&quot;: 0.1, &quot;total&quot;: 5.9,
+               &quot;scanned&quot;: 8086, &quot;rescored&quot;: 128, &quot;mode&quot;: &quot;int8&quot;, &quot;segmentsTouched&quot;: 10 },
+  &quot;k&quot;: 10
+}
+</code></pre>
+<p><code>timings.scanned</code> is the number that tells you whether your knobs are right.</p>
+<h2>Durability and backups in one paragraph</h2>
+<p>Every write is <code>fsync → rename → fsync(dir)</code>, so a power cut cannot leave a
+correctly named empty file — the failure mode that plain <code>rename</code> allows. That
+costs about 3× write throughput (measured: ~2 300 docs/s with fsync, ~7 500
+without; <code>--no-fsync</code> opts out for bulk loads). On startup stray temp files are
+swept and a stale writer lock is taken over; <code>cli repair</code> quarantines a corrupt
+segment instead of failing to boot. For backups, run the server with
+<code>--backup-dir /mnt/backups --backup-interval-min 30 --backup-keep 14</code>: consistent
+snapshots on a timer, pruned automatically, restorable with <code>cli restore</code> which
+verifies the copy before touching your data. Details: <code>docs/DURABILITY.md</code>.</p>
+<h2>Production</h2>
+<p>Everything here is one process with a JSON data directory. That is the whole
+operational surface: back up a directory, run a process, watch one port.</p>
+<h3>Keys, scopes, tenants, rate limits</h3>
+<pre><code class="language-bash">RAGFORGE_KEYS=&#39;{&quot;sk_live_abc&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;rps&quot;:200,&quot;name&quot;:&quot;app&quot;,&quot;tenant&quot;:&quot;acme&quot;},
+              &quot;sk_dash&quot;:{&quot;scope&quot;:&quot;ro&quot;,&quot;rps&quot;:50,&quot;name&quot;:&quot;dashboard&quot;,&quot;tenant&quot;:&quot;acme&quot;}}&#39; \
+  node dist/src/server.js --dir /var/lib/ragforge --port 8080 --tenant-field tenant --require-auth
+</code></pre>
+<p><code>tenant</code> on a key is the security-relevant part: the server injects that value into
+every filter, so a client cannot read another tenant&#39;s rows by editing the request
+body (it gets a 403). <code>--require-auth</code> refuses to start without keys, and CORS is
+no longer a wildcard once keys are configured.</p>
+<ul>
+<li><code>rw</code> can search, count, upsert, update, delete. <code>ro</code> can only read — writes get
+<code>403</code>.</li>
+<li><code>rps</code> is a token bucket per key; over the limit returns <code>429</code> with
+<code>retry-after: 1</code>. <code>--rate-limit</code> sets the default for keys that omit it.</li>
+<li>No keys configured means <strong>no auth</strong> (development). Any key in the map turns
+auth on for every route except <code>OPTIONS</code>.</li>
+<li>Keys are compared in constant-ish time by map lookup and never logged: the
+access log prints <code>key</code> as the configured <code>name</code>, not the secret.</li>
+</ul>
+<h3>Probes, metrics, logs</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>what</th>
+<th>how</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>liveness</td>
+<td><code>GET /health</code> — always 200 while the process is up</td>
+</tr>
+<tr>
+<td>readiness</td>
+<td><code>GET /ready</code> — 503 until the manifest and segments are loaded</td>
+</tr>
+<tr>
+<td>metrics</td>
+<td><code>GET /metrics</code> — Prometheus text (<code>ragforge_queries_total</code>, <code>ragforge_query_ms_total</code>, <code>ragforge_live_rows</code>, <code>ragforge_responses_total{status}</code>, …)</td>
+</tr>
+<tr>
+<td>logs</td>
+<td>one JSON line per request: <code>{ts, id, method, path, status, ms, key}</code></td>
+</tr>
+<tr>
+<td>tracing</td>
+<td>send <code>x-request-id</code> and it is echoed back and logged</td>
+</tr>
+</tbody></table></div>
+<p><code>--no-log</code> (or <code>RAGFORGE_NO_LOG=1</code>) silences the access log when your proxy already
+logs.</p>
+<h3>Limits</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>flag</th>
+<th>env</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--max-body</code></td>
+<td><code>RAGFORGE_MAX_BODY</code></td>
+<td>64 MiB</td>
+<td>request body cap → <code>413</code>-style error</td>
+</tr>
+<tr>
+<td><code>--max-inflight</code></td>
+<td><code>RAGFORGE_MAX_INFLIGHT</code></td>
+<td>1024</td>
+<td>concurrent requests, then <code>503</code></td>
+</tr>
+<tr>
+<td><code>--workers</code></td>
+<td><code>RAGFORGE_WORKERS</code></td>
+<td>0</td>
+<td>segment shards across threads</td>
+</tr>
+<tr>
+<td><code>--cors</code></td>
+<td><code>RAGFORGE_CORS</code></td>
+<td><code>*</code> only when no keys</td>
+<td>allowed origin</td>
+</tr>
+<tr>
+<td><code>--require-auth</code></td>
+<td><code>RAGFORGE_REQUIRE_AUTH</code></td>
+<td>off</td>
+<td>refuse to start without keys</td>
+</tr>
+<tr>
+<td><code>--tenant-field</code></td>
+<td><code>RAGFORGE_TENANT_FIELD</code></td>
+<td>off</td>
+<td>payload field that scopes every request</td>
+</tr>
+</tbody></table></div>
+<h3>Deploy</h3>
+<pre><code class="language-bash">docker compose up -d --build            # Dockerfile + docker-compose.yml included
+sudo cp ragforge.service /etc/systemd/system/   # or bare metal: systemd unit included
+</code></pre>
+<p>The systemd unit runs unprivileged, with <code>ProtectSystem=strict</code>, a single
+writable path (<code>/var/lib/ragforge</code>) and <code>MemoryMax</code> — set that to roughly your
+vector bytes + 30% (the index lives in RAM). TLS is not implemented in-process;
+terminate it at your proxy (nginx/caddy/ALB) and keep the app on a private
+network.</p>
+<h3>Backup, restore, upgrade</h3>
+<p>The data directory is the database:</p>
+<pre><code class="language-bash"># consistent snapshot while running: manifest.json is replaced atomically,
+# segments are immutable, so a plain copy is safe
+tar czf backup-$(date +%F).tgz -C /var/lib ragforge
+
+# restore
+systemctl stop ragforge &amp;&amp; tar xzf backup-*.tgz -C /var/lib &amp;&amp; systemctl start ragforge
+</code></pre>
+<ul>
+<li><strong>Upgrade</strong> = swap the binary, restart. The manifest carries <code>version</code>, and
+unknown fields are preserved.</li>
+<li><strong>Reindex from scratch</strong> without downtime: build a second directory, start a
+second process on another port, flip the proxy, stop the first.</li>
+<li><strong>Rolling writes</strong>: one writer per directory. Two processes upserting the same
+<code>data/</code> will race on <code>manifest.json</code> (readers are safe). Scale writes by
+giving each writer its own directory and querying both, or by upserting
+through a single writer.</li>
+<li><strong>Sizing</strong>: RAM ≈ <code>rows × dim × (4 bytes + code bytes)</code>. 1M × 768 dims float32
+≈ 3.1 GB, with int8 codes ≈ 3.9 GB. Disk ≈ the same. A 2-vCPU/4 GB box serves
+a few hundred thousand vectors comfortably; past that, shard by directory and
+put a router in front.</li>
+</ul>
+<h3>Reliability notes</h3>
+<ul>
+<li>A query never sees a half-written segment: segments are written once and the
+manifest is swapped with <code>rename(2)</code>.</li>
+<li>Deletes are tombstones, so they are instant and crash-safe; space comes back
+on <code>compact</code>.</li>
+<li>A crashed writer leaves a <code>*.tmp</code> file behind; it is ignored on load and can be
+deleted safely.</li>
+<li><code>GET /ready</code> returning 503 is the only state where the process is up but
+cannot answer — use it, not <code>/health</code>, for load balancers.</li>
+</ul>
+<h2>CLI</h2>
+<pre><code class="language-bash">node dist/src/cli.js demo    --out data --count 5000 --dim 128 --segments 5 [--sidecar] [--quantize int8|binary|false] [--clusters 24] [--spread 0.35]
+node dist/src/cli.js ingest  --in corpus.jsonl --out data [--batch 5000]
+node dist/src/cli.js reindex --dir data
+node dist/src/cli.js compact --dir data [--min 5000] [--purge false]
+node dist/src/cli.js stats   --dir data [--workers 2]
+node dist/src/cli.js search  --dir data --text &quot;invoice payment&quot; --k 5
+node dist/src/cli.js count   --dir data --filter &#39;{&quot;lang&quot;:&quot;en&quot;}&#39;
+node dist/src/cli.js delete  --dir data --filter &#39;{&quot;year&quot;:{&quot;$lt&quot;:2020}}&#39;
+</code></pre>
+<p><code>ingest</code> reads JSONL, one object per line: <code>{&quot;id&quot;,&quot;text&quot;,&quot;vector&quot;:[...],&quot;meta&quot;:{}}</code>.</p>
+<p>Two flags that sound alike and are not: <code>--sidecar</code> puts the float32 vectors in a
+<code>.vec</code> file instead of inline JSON, while <code>--quantize binary</code> writes 1-bit codes
+to a <code>.b1</code> file. They are independent.</p>
+<h2>Scaling</h2>
+<p>Segments are immutable and append-only. That is what makes reads cheap: no locks, no
+in-place updates, no fragmentation, and a query never sees a half-written segment
+(the manifest is replaced atomically with <code>rename</code>).</p>
+<ul>
+<li><strong>More data</strong> → more segments. The router already handles hundreds; scanning cost
+is set by <code>topCells</code>, not by corpus size, until cells themselves get large.</li>
+<li><strong>Small segments</strong> (after many upserts) → <code>cli compact</code> merges them and parks the
+originals in <code>data/trash/</code>.</li>
+<li><strong>More cores</strong> → <code>--workers N</code> shards segments across worker threads. Each thread
+loads its own disjoint shard, so total memory is unchanged. The master keeps only
+docs, cell ids and centroids for routing.</li>
+<li><strong>More than one machine</strong> → run one process per shard, each with its own <code>data/</code>
+subset, and fan out in front (nginx, or a 20-line router). Nothing here is
+stateful between queries.</li>
+<li><strong>Faster reads still</strong> → the scan is memory-bandwidth bound. 8 000 rows × 128 dims
+= 4.1 MB per query. The two levers left are fewer rows (<code>topCells</code>) and fewer
+bytes per row: int8-quantised vectors would cut bandwidth 4× and then rescore the
+top 100 in float32. Not implemented yet — see Roadmap.</li>
+</ul>
+<h2>Durability and backups in one paragraph</h2>
+<p>Every write is <code>fsync → rename → fsync(dir)</code>, so a power cut cannot leave a
+correctly named empty file — the failure mode that plain <code>rename</code> allows. That
+costs about 3× write throughput (measured: ~2 300 docs/s with fsync, ~7 500
+without; <code>--no-fsync</code> opts out for bulk loads). On startup stray temp files are
+swept and a stale writer lock is taken over; <code>cli repair</code> quarantines a corrupt
+segment instead of failing to boot. For backups, run the server with
+<code>--backup-dir /mnt/backups --backup-interval-min 30 --backup-keep 14</code>: consistent
+snapshots on a timer, pruned automatically, restorable with <code>cli restore</code> which
+verifies the copy before touching your data. Details: <code>docs/DURABILITY.md</code>.</p>
+<h2>Production test</h2>
+<p><code>npm run test:prod</code> is the suite that tries to break the thing. It is not a list
+of happy paths — it compares the engine against an independent reference
+implementation and hammers it with hostile input.</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>block</th>
+<th>what it does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>differential filters</td>
+<td>300 randomly generated filters (nested <code>$and/$or/$nor/$not</code>, ranges, <code>$in</code>, <code>$regex</code>, <code>$contains</code>, <code>$exists</code>) — every count is compared with a from-scratch reference evaluator over the raw docs</td>
+</tr>
+<tr>
+<td>differential sort</td>
+<td>40 random multi-key sorts compared against a reference sort; plus ISO-date ordering</td>
+</tr>
+<tr>
+<td>pagination</td>
+<td>every page of 7 must equal the same slice of one 40-row page, for score-ranked and sorted queries</td>
+</tr>
+<tr>
+<td>adversarial</td>
+<td>NaN/Infinity/zero vectors, wrong dims, 500-char regex, 40-deep filter nesting, unicode/emoji/300-char/quote-bearing ids, empty payloads</td>
+</tr>
+<tr>
+<td>concurrency</td>
+<td>40 searches racing 5 upserts, a delete and an update; live-row accounting must still add up</td>
+</tr>
+<tr>
+<td>worker parity</td>
+<td>7 query shapes on 2 threads must return byte-identical id lists to one process</td>
+</tr>
+<tr>
+<td>http contract</td>
+<td>status codes, CORS, request-id echo, 80 MB body, method not allowed, junk bodies on every route — <strong>no input may produce a 500</strong></td>
+</tr>
+<tr>
+<td>crash</td>
+<td><code>SIGKILL</code> a writer mid-flight, reopen: manifest parses, no segment is truncated</td>
+</tr>
+<tr>
+<td>soak</td>
+<td>3 000 mixed operations, then RSS and row-accounting invariants</td>
+</tr>
+<tr>
+<td>wave 2</td>
+<td>type confusion on every route, duplicate ids, empty store, fully-deleted store, 20 concurrent upserts, 5 concurrent deletes, restart parity</td>
+</tr>
+</tbody></table></div>
+<p>90 checks total (48 here + 42 in <code>npm test</code>).</p>
+<h3>Bugs it found (all fixed)</h3>
+<ol>
+<li><strong>Concurrent upserts corrupted the manifest.</strong> Every write used the same temp
+name <code>&lt;manifest&gt;.json.&lt;pid&gt;.tmp</code>, so two in-flight upserts raced and the loser
+died with <code>ENOENT</code> on <code>rename</code>. Fixed with a unique temp name per write plus a
+per-directory write lock.</li>
+<li><strong>Two upserts could allocate the same segment id.</strong> <code>nextSegmentId</code> scans the
+directory, so parallel callers both picked <code>seg-0005</code> and one silently
+overwrote the other. Writes (<code>upsert</code>/<code>update</code>/<code>delete</code>) are now serialised
+through one queue per store.</li>
+<li><strong>Pagination was not a prefix of the full page.</strong> Page 2 of a query returned
+different rows than rows 6-10 of the same query asked in one call, because the
+quantised rescore depth depended on <code>k</code>. Depth is now independent of page size.</li>
+<li><strong>NaN/Infinity vectors were silently accepted.</strong> Every score became <code>NaN</code>, the
+heap rejected everything, and the query returned zero hits with a 200. Now
+rejected with <code>query vector contains a non-finite value at index 3</code>.</li>
+<li><strong>A malformed filter was silently ignored.</strong> <code>{&quot;filter&quot;: []}</code> (or a string, or
+a number) returned <em>unfiltered</em> rows — in a multi-tenant index that leaks other
+tenants&#39; data. Now a <code>400</code> with <code>filter: must be a JSON object</code>.</li>
+<li><strong>Worker mode ignored tombstones</strong> in <code>stats().deletedRows</code> and <code>count()</code>,
+because the master kept no <code>segs</code> map. The master now tracks the tombstone
+mask in both modes.</li>
+</ol>
+<p>Reproduce any of them with <code>npm run test:prod</code>; each has a named check.</p>
+<h2>Scale and limits</h2>
+<p>Measured with <code>npm run scale</code> (400 000 × 128 dims, 16 segments, this 2-vCPU box):</p>
+<pre><code>rows                 400 000
+on disk              0.3 GB
+load time            4.1 s      (fresh process, cold)
+rss after load       0.8 GB     (float32 + int8 codes + 400k doc objects)
+p50 / p95 (k=10)     23.7 ms / 34.8 ms
+throughput           42 qps single process
+rows scored / query  37 715     (9.4% of the corpus)
+recall@10            100%       (against a full float32 scan)
+bytes per vector     640        (512 float32 + 128 int8)
+</code></pre>
+<p>Latency grows with <strong>rows scored</strong>, not with corpus size — 400k rows cost 23 ms
+because 9.4% of them are scanned, and <code>topCells</code> is the dial that trades that
+against recall. Memory is roughly <strong>4× the raw vector bytes</strong>: 0.2 GB of vectors
+becomes 0.8 GB of RSS, mostly the per-doc JS objects and JSON parsing. Dropping
+the float32 copy (int8-only segments) removes a third of it.</p>
+<p>What larger corpora would take at these settings:</p>
+<pre><code>              vector data   measured RSS (fresh process)
+400k x 128      0.25 GB       0.8 GB      p50 23.7 ms
+100k x 768      0.39 GB       1.2 GB      p50 24.0 ms
+1M   x 128      ~0.6 GB       ~2 GB       not certified — see below
+
+1e6 vectors     0.6 GB of vector data   ~2 GB RSS   ~1 node
+1e8 vectors    59.6 GB                  ~30 nodes at 2 GB of vectors each
+1e9 vectors   596.0 GB                  ~300 nodes
+1e12 vectors  582.1 TB                  ~298 000 nodes
+</code></pre>
+<p>RSS runs about <strong>4× the raw vector bytes</strong> — one JS object per document plus JSON
+parsing dominates, not the vectors. A 1M × 128 corpus was attempted twice on a
+2 GB box and was OOM-killed both times (including at 64 dims, where the vectors are
+only 256 MB), so <strong>treat 1M as needing an 8 GB machine</strong> until lazy loading lands.</p>
+<h3>On &quot;a trillion parameters&quot;</h3>
+<p>Two different things get mixed up here, and the difference decides your
+architecture:</p>
+<ul>
+<li><strong>Model parameters</strong> (the weights of a 70B model) are not what a vector database
+stores. A 70B model is a 140 GB file you load into GPUs; it has nothing to do
+with vector search.</li>
+<li><strong>Embeddings</strong> are what this stores: one vector per chunk of your corpus. A
+million documents chunked into 10 million passages at 768 dims is ~30 GB of
+float32 — comfortable on one box, and it answers in tens of milliseconds.</li>
+</ul>
+<p>A trillion vectors at 768 dims is 3 PB in float32, or 768 TB in 1-bit codes, and
+a query would have to skip ~99.99% of them to answer in 100 ms. That is a
+distributed-systems problem (shard, replicate, route, rebuild), not something one
+Node process should be asked to do — and at that scale you want an index family
+built for disk residency (DiskANN-style), which is what Milvus and Qdrant do.</p>
+<p>This design&#39;s honest operating range is <strong>10⁵ – 10⁸ vectors per node</strong>, and it
+shards cleanly past that: one directory per shard, one process per shard, a
+router in front. The README&#39;s &quot;Scaling&quot; section describes that layout.</p>
+<h2>How it compares</h2>
+<p>Feature matrix, compiled from each project&#39;s public docs (early 2026 — check the
+docs before you standardise on anything, these move).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th>ragforge</th>
+<th>Qdrant</th>
+<th>Weaviate</th>
+<th>pgvector</th>
+<th>Milvus</th>
+<th>Chroma</th>
+<th>Pinecone</th>
+<th>LanceDB</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>runtime</td>
+<td>Node, zero deps</td>
+<td>Rust binary</td>
+<td>Go binary</td>
+<td>Postgres ext</td>
+<td>Go/C++ cluster</td>
+<td>Python/TS</td>
+<td>SaaS</td>
+<td>Rust/embedded</td>
+</tr>
+<tr>
+<td>storage you can read</td>
+<td><strong>JSON files</strong></td>
+<td>binary</td>
+<td>binary</td>
+<td>Postgres</td>
+<td>segment files</td>
+<td>sqlite/duckdb</td>
+<td>opaque</td>
+<td>Lance columnar</td>
+</tr>
+<tr>
+<td>ANN index</td>
+<td>IVF cells per segment</td>
+<td>HNSW</td>
+<td>HNSW</td>
+<td>HNSW / IVFFlat</td>
+<td>IVF, HNSW, DiskANN</td>
+<td>HNSW</td>
+<td>proprietary</td>
+<td>IVF-PQ, HNSW</td>
+</tr>
+<tr>
+<td>quantisation</td>
+<td>int8, 1-bit + rescore</td>
+<td>scalar, binary, PQ</td>
+<td>PQ, BQ, SQ</td>
+<td>halfvec, bit</td>
+<td>PQ, SQ, BQ</td>
+<td>none</td>
+<td>proprietary</td>
+<td>PQ, SQ, BQ</td>
+</tr>
+<tr>
+<td>hybrid BM25 + vector</td>
+<td>yes (built in)</td>
+<td>via sparse vectors</td>
+<td>yes</td>
+<td>SQL + tsvector</td>
+<td>via sparse</td>
+<td>no</td>
+<td>sparse+dense</td>
+<td>FTS</td>
+</tr>
+<tr>
+<td>filter DSL</td>
+<td>JSON, versioned</td>
+<td>JSON</td>
+<td>GraphQL <code>where</code></td>
+<td>SQL <code>WHERE</code></td>
+<td>expr</td>
+<td>JSON <code>where</code></td>
+<td>JSON</td>
+<td>SQL</td>
+</tr>
+<tr>
+<td>sort by payload</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>limited</td>
+<td>no</td>
+<td>no</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>delete / update</td>
+<td>tombstones / payload</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes (ACID)</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>transactions</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td><strong>yes</strong></td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>distributed</td>
+<td>no (shard by dir)</td>
+<td>yes</td>
+<td>yes</td>
+<td>Postgres scaling</td>
+<td><strong>yes</strong></td>
+<td>no</td>
+<td>managed</td>
+<td>no</td>
+</tr>
+<tr>
+<td>auth</td>
+<td>API keys + scopes</td>
+<td>key / cloud RBAC</td>
+<td>key / OIDC</td>
+<td>Postgres roles</td>
+<td>RBAC</td>
+<td>token</td>
+<td>RBAC</td>
+<td>enterprise</td>
+</tr>
+<tr>
+<td>Prometheus metrics</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>via exporter</td>
+<td>yes</td>
+<td>partial</td>
+<td>via integration</td>
+<td></td>
+</tr>
+<tr>
+<td>ops surface</td>
+<td>1 process, 1 dir</td>
+<td>server + cluster</td>
+<td>server + cluster</td>
+<td>your Postgres</td>
+<td>cluster</td>
+<td>1 process</td>
+<td>none</td>
+<td>1 process</td>
+</tr>
+</tbody></table></div>
+<p>Where this design wins: <strong>deployment and debuggability</strong>. No service mesh, no
+JVM, no native build step, no opaque segment format — <code>tar</code> the directory, <code>cat</code>
+a segment, <code>git</code>-diff a manifest. Reads are fast because they are simple: one
+contiguous array per segment, one dot product per row, a router that skips ~90%
+of the corpus.</p>
+<p>Where it loses, plainly: no distributed cluster, no GPU, no sparse vectors, no
+product quantisation, no ACID transactions, and a much smaller ecosystem than
+Qdrant or pgvector. If you need multi-node sharding with replication, or you want
+to keep vectors inside Postgres so joins and transactions work, use those
+projects instead.</p>
+<h3>About &quot;faster than the others&quot;</h3>
+<p>No cross-engine benchmark was run for this README, and you should not trust one
+that arrives without its recall numbers. A vector search is only comparable at
+equal recall: an engine that scans 2% of the corpus is &quot;faster&quot; than one that
+scans 20% and finds more.</p>
+<p>To compare fairly on your own hardware: same corpus, same dims, same <code>k</code>, and
+read the <code>recall@k</code> column that <code>bench/bench.js</code> prints next to the latency —
+then match the recall before comparing milliseconds. The bench prints both
+because they are one number, not two.</p>
+<h2>Two kinds of index, two kinds of jump</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>you want to jump to</th>
+<th>index</th>
+<th>how</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>a <strong>vector</strong> neighbourhood</td>
+<td>IVF cells per segment</td>
+<td>query → centroid scores → nearest cells → rows (<code>timings.route</code>)</td>
+</tr>
+<tr>
+<td>a <strong>payload</strong> value</td>
+<td>inverted index per segment (<code>.idx</code>)</td>
+<td><code>field: value</code> → posting list → rows, intersected with the cells (<code>timings.indexed</code>)</td>
+</tr>
+<tr>
+<td>a <strong>document by id</strong></td>
+<td>id → row in the same <code>.idx</code></td>
+<td><code>POST /lookup {ids}</code> — no scan, no vector work</td>
+</tr>
+</tbody></table></div>
+<p>The payload index answers equality and <code>$in</code> (also inside <code>$and</code>); ranges,
+<code>$regex</code> and <code>$or</code> fall back to a scan, correctly. Measured effect at
+200 000 × 128: selective filters <strong>1.6×</strong> faster, <code>count</code> on a selective filter
+<strong>4.9×</strong> faster, and a broad filter unchanged because the jump is skipped when it
+would not pay for itself. <code>GET /index</code> tells you what is indexed in a running
+server.</p>
+<h2>What the measurements say (short version)</h2>
+<p>From <code>docs/TUNING.md</code>, measured at 200 000 × 128 against exact ground truth:</p>
+<ul>
+<li><strong><code>topCells: 2</code> gives 98 % recall at 4.45 ms</strong> — 3.2 % of the corpus scanned.
+That is the fastest configuration here; the cell router does the work.</li>
+<li><strong>int8 costs 25–40 % more time and buys 4× less vector memory.</strong> It is a RAM
+decision, not a speed one: V8 has no SIMD int8 path, and <code>Int8Array</code> access is
+slower per element than <code>Float32Array</code>.</li>
+<li><strong>1-bit codes are 2× faster but only on friendly data</strong> — 100 % recall on
+near-duplicates at 2.3 ms, 5 % on skewed vectors, and they need a deep rescore
+(512 candidates at 128 dims) to recover the rest.</li>
+<li><strong>Selective filters are free</strong>: a 1 %-selective filter is <em>faster</em> than no
+filter (8.9 ms vs 13.3 ms) because failing rows are never scored.</li>
+<li><strong>Sort is the expensive feature</strong> (55.9 ms, +320 %) — it must see every routed
+row. Hybrid is next (37.7 ms, +183 %).</li>
+<li><strong>Worker threads lose on a 2-vCPU SMT box</strong> (43 vs 61 qps). Measure on your own
+hardware before enabling them.</li>
+</ul>
+<h2>Measured on this machine</h2>
+<p>2 vCPU / 2 GB shared sandbox, Node 20.20.2. Synthetic clustered data (200 clusters,
+spread 0.5), 100 000 rows × 128 dims in 10 segments. Your numbers will differ: this
+box does a 128-dim dot product in about 0.66 µs, which is slow (a modern desktop core
+is several times faster), so absolute latencies here are pessimistic.</p>
+<pre><code>build      100 000 rows -&gt; 10 segments        17.0 s   (offline, once)
+on-disk    80 MB (68 MB float32 sidecars + 12.5 MB int8 codes)
+load       1 process  1.0 s         2 workers  1.7 s
+
+recall@10 vs exact scan
+  topCells   in-distribution   out-of-distribution*   rows scored   % corpus
+       2          100.0%               45.0%              2 114        2.1%
+       4          100.0%               61.0%              4 080        4.1%
+       8          100.0%               73.0%              8 086        8.1%
+      16          100.0%               84.5%             15 865       15.9%
+      32          100.0%               95.5%             31 988       32.0%
+
+latency, single process, sequential (k=10, ~8% of rows scanned)
+  p50 7.3-7.6 ms   p95 9-15 ms   p99 16-23 ms   ~132-137 qps
+
+quantisation A/B (same data, same queries, k=10)
+  mode                  p50      recall@10
+  float32               6.80 ms    76.5%
+  int8, no rescore      7.17 ms    76.5%
+  int8 + rescore 128    7.50 ms    76.5%
+
+HTTP, 150-200 queries, concurrency 16 (client and server shared the 2 vCPUs)
+  1 process     85-100 qps   p50 135-185 ms   p99 0.4-1.5 s
+  2 workers     45-71 qps    p50 205-338 ms   p99 0.5-1.1 s
+
+memory      rss ~596 MB for 49 MB of vectors + 12.5 MB of int8 codes
+            (the rest is JSON parse and V8 overhead)
+
+operations (same data, single process, k=10)
+  search baseline          7.3 ms
+  + filter                 9.1 ms   (+25%)
+  + select                 7.1 ms   (+0%)
+  + sort                  17.8 ms   (collects and orders the routed rows)
+  count {lang:en}         13.0 ms   over 100 000 rows, no scoring
+  delete by filter       115.0 ms   20 000 tombstones across 10 segments
+</code></pre>
+<p>* &quot;out-of-distribution&quot; = the same queries with 0.5σ noise added and re-normalised.
+It is the honest column: clean synthetic clusters are easy, real user queries are not.
+Pick <code>topCells</code> from that column for your own data.</p>
+<p>Three things worth knowing from these numbers:</p>
+<ul>
+<li><strong>In-distribution recall saturates at 100%</strong>, because the synthetic clusters are
+well separated. Real embeddings are messier; run the recall table on your own data
+(<code>--count/--dim</code> plus your corpus) before trusting a <code>topCells</code> value.</li>
+<li><strong>HTTP latency under load is queueing, not slow queries.</strong> At concurrency 16 on two
+vCPUs, p50 ≈ 16 × 7.5 ms. The 1 s p99 tails come from GC and CPU steal on a shared
+sandbox; measure on your own hardware before sizing anything from them.</li>
+<li><strong>Worker threads did not help on this box.</strong> A 2-vCPU sandbox is two SMT siblings
+sharing one core&#39;s resources: a direct test of the same scan loop gave
+1 thread = 118 MFLOP/s, 2 threads = 128 MFLOP/s aggregate. On a machine with
+independent cores it should scale with N, but measure before you enable it.</li>
+</ul>
+<h2>Roadmap</h2>
+<ul>
+<li>WASM SIMD kernels (the scan is bound by JS per-element cost; a <code>i8x16</code>/<code>f32x4</code>
+kernel is the only route to a large speedup left on the table here)</li>
+<li>HNSW per segment once cells get large enough that cell scans dominate</li>
+<li>sparse vectors, for hybrid search without a separate lexical index</li>
+<li>background compaction (today <code>compact</code> is a CLI run, not a scheduled task)</li>
+<li>multi-process sharding with a router, so writes can scale past one directory</li>
+</ul>
+<h2>Limitations</h2>
+<ul>
+<li>Deletes are tombstones: they hide rows immediately but the bytes come back only
+when you run <code>compact</code>.</li>
+<li><code>update</code> rewrites the segment&#39;s JSON to change payload, so it costs a file
+write per touched segment. Batch it; do not update on every request.</li>
+<li>One writer per data directory. Two processes upserting the same <code>data/</code> will race
+on the manifest (readers are safe).</li>
+<li>The built-in text embedder is a deterministic hashed bag-of-words, not a semantic
+model. Pass your own vectors in production; keep <code>text</code> for BM25.</li>
+<li><code>mmr</code> needs candidate vectors, so it copies them (k×4 vectors per query).</li>
+<li>Quantised segments keep the float32 copy for rescoring, so RAM is 1.25x
+(int8) or 1.03x (binary) of float32, not 0.25x. Drop the <code>.vec</code> file by hand
+and the segment still works, but then nothing can be rescored and scores stay
+approximate (<code>timings.rescored</code> will be 0).</li>
+<li>No authentication unless you pass <code>--token</code> (then <code>Authorization: Bearer &lt;token&gt;</code>).</li>
+</ul>
+<h2>Tests</h2>
+<p><code>npm test</code> runs 42 checks against the real code paths, and <code>npm run test:prod</code>
+adds 48 adversarial ones (90 total) — see &quot;Production test&quot; above: routing recall vs exact scan,
+exact mode vs an independent brute-force implementation, filters, hybrid scoring, MMR,
+text-only queries, inline-JSON vs binary sidecar parity, worker-mode parity with
+single-process, upsert visibility, error messages, and every HTTP endpoint including
+the 400 paths.</p>
+<p>Quantisation gets its own set: the <code>.i8</code> and <code>.b1</code> files exist with the right size
+and scale, int8 + rescore agrees with the float32 ranking, binary rescoring is
+monotone and closes the gap at a wide pool, a codes-only segment (no float32 copy)
+still answers, a rescore count below <code>k</code> still returns <code>k</code> hits, <code>quantize: &#39;off&#39;</code>
+forces the exact path, and upsert writes int8 by default / binary on request.</p>
+<p>The query surface and the production surface are covered too: sort in both
+directions with missing values last, offset paging that lines up with a single
+larger page, stable sorted paging, <code>select</code> projection, <code>count</code> against a
+brute-force count, <code>$and/$or/$not/$nor</code>, <code>$regex/$size/$type/$exists/$startsWith</code>,
+rejection of a bad operator with its exact path, delete by id and by filter
+(including across a reopen), payload update with null-removal, <code>401</code> without a
+key, <code>403</code> for a read-only key on a write, <code>429</code> with <code>retry-after</code> under a rate
+limit, and <code>/metrics</code>, <code>/ready</code>, <code>/filters</code>, <code>/filters/validate</code>.</p>
+<h2>License</h2>
+<p>MIT — see <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/LICENSE">LICENSE</a>. Copyright (c) 2026 Vivek Chaudhary.</p>
+<p>If you would rather have a patent grant, Apache-2.0 is a drop-in replacement:
+swap the <code>LICENSE</code> file and the <code>license</code> field in <code>package.json</code>. Nothing in the
+code depends on either choice.</p>
+<h2>Security</h2>
+<p>See <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/SECURITY.md">SECURITY.md</a> for how to report a vulnerability, and
+<a href="security.html">docs/SECURITY.md</a> for what is enforced (tenant-bound keys,
+hashed keys, scopes, rate limits, audit log), what is deliberately not covered
+(encryption at rest, per-document ACLs), and a hardening checklist.</p>
+<h2>Contributing</h2>
+<p>See <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> — the seven invariants a change must keep,
+where to touch what, and how to add a benchmark row. <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/CHANGELOG.md">CHANGELOG.md</a>
+records what changed and why.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/README.md">Edit README.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

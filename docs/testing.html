@@ -1,0 +1,709 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Testing · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="testing">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Testing</h1>
+<p>Three suites, 90 checks. All of them run the real code paths — the store, the
+worker threads and the HTTP server — not stand-ins.</p>
+<pre><code class="language-bash">npm run build
+npm test            # 42 checks: features, ~25 s
+npm run test:prod   # 48 checks: fuzz, races, crash, soak, index, tenant, lock, backup, ~90 s
+npm run bench       # throughput + recall at 100k (bench/bench.js)
+npm run scale       # build 400k vectors, measure load/RAM/latency
+</code></pre>
+<p>Everything below is documented check by check: what it sets up, what it asserts,
+and what a failure would mean. If you change the engine, these are the
+invariants you must keep.</p>
+<hr>
+<h2><code>npm test</code> — test/smoke.ts (42 checks)</h2>
+<p>Sets up: 4 000 docs × 32 dims in 2 segments, plus a second copy written with a
+float32 sidecar, plus int8 and 1-bit variants at 256 dims for the quantisation
+block.</p>
+<h3>Search core</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+<th>a failure means</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>returns k hits, sorted, from the right shape</td>
+<td>exactly <code>k</code> hits, scores non-increasing, every hit has a doc, <code>scanned &lt; COUNT</code></td>
+<td>ranking is broken, or the router scanned the whole corpus</td>
+</tr>
+<tr>
+<td>2</td>
+<td>IVF routing recall@10 ≥ 0.9 against exact scan</td>
+<td>recall over 25 queries</td>
+<td>the cell router loses neighbours</td>
+</tr>
+<tr>
+<td>3</td>
+<td>exact mode matches brute force dot product</td>
+<td><code>exact: true</code> equals an independent brute-force top-5</td>
+<td>the scan or the heap is wrong</td>
+</tr>
+<tr>
+<td>4</td>
+<td>metadata filter is applied</td>
+<td>every hit has <code>meta.lang === &#39;en&#39;</code></td>
+<td>filter leaks rows</td>
+</tr>
+<tr>
+<td>5</td>
+<td>range filter + <code>$in</code> work</td>
+<td><code>year &gt;= 2023</code> and <code>topic ∈ {1,2,3}</code> hold for all hits</td>
+<td>comparison operators are broken</td>
+</tr>
+<tr>
+<td>6</td>
+<td>hybrid vector+BM25 returns both scores</td>
+<td>every hit carries <code>lexicalScore</code>, some are &gt; 0</td>
+<td>the lexical pass is not running</td>
+</tr>
+<tr>
+<td>7</td>
+<td>MMR keeps results diverse</td>
+<td>average pairwise similarity drops vs plain top-k</td>
+<td>MMR is a no-op</td>
+</tr>
+<tr>
+<td>8</td>
+<td>text-only query works through the hashed embedder</td>
+<td>5 hits for a text query with no vector</td>
+<td>the fallback embedder is broken</td>
+</tr>
+<tr>
+<td>9</td>
+<td>inline-JSON and binary sidecar give identical results</td>
+<td>same ids from both storage forms</td>
+<td>the loader mishandles one form</td>
+</tr>
+<tr>
+<td>10</td>
+<td>worker-thread mode returns the same ids as single process</td>
+<td>6 queries, identical id lists</td>
+<td>the pool loses or reorders candidates</td>
+</tr>
+<tr>
+<td>11</td>
+<td>upsert appends a searchable segment</td>
+<td><code>rows</code> grows by 50, new docs are findable</td>
+<td>writes are not visible to reads</td>
+</tr>
+<tr>
+<td>12</td>
+<td>bad query is rejected with a clear message</td>
+<td><code>/dims/</code> and &quot;needs vector or text&quot;</td>
+<td>validation is missing</td>
+</tr>
+</tbody></table></div>
+<h3>Quantisation</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>13</td>
+<td>int8 codes exist on disk and in the manifest</td>
+<td><code>.i8</code> file size is a multiple of dim, <code>quantScale &gt; 0</code>, <code>quantizedSegments == segments</code></td>
+</tr>
+<tr>
+<td>14</td>
+<td>1-bit codes exist on disk and in the manifest</td>
+<td><code>.b1</code> size is exactly <code>rows × ceil(dim/32) × 4</code></td>
+</tr>
+<tr>
+<td>15</td>
+<td>int8 + rescore agrees with the float32 path</td>
+<td>≥ 90 % id overlap, <code>timings.mode</code> is <code>int8</code>, something was rescored</td>
+</tr>
+<tr>
+<td>16</td>
+<td>binary + rescore stays close to the float32 ranking</td>
+<td>recall is monotone in rescore depth, wide rescore lands within 10 points of float32</td>
+</tr>
+<tr>
+<td>17</td>
+<td>a codes-only segment still answers queries</td>
+<td>deleting the <code>.vec</code> copy leaves search working, <code>rescored: 0</code></td>
+</tr>
+<tr>
+<td>18</td>
+<td>upsert writes codes (int8 by default, binary on request)</td>
+<td><code>.i8</code> / <code>.b1</code> written with the right size</td>
+</tr>
+<tr>
+<td>19</td>
+<td>a rescore count below k still fills the answer</td>
+<td><code>rescore: 3</code> with <code>k: 10</code> returns 10 hits</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>quantize: &#39;off&#39;</code> forces the exact path</td>
+<td><code>mode: float32</code>, <code>rescored: 0</code></td>
+</tr>
+</tbody></table></div>
+<h3>HTTP</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>21</td>
+<td>GET /health, /segments, /segment/:id</td>
+<td>200s, correct shapes, <code>limit=3</code> returns 3 docs</td>
+</tr>
+<tr>
+<td>22</td>
+<td>POST /search</td>
+<td>200, 3 hits</td>
+</tr>
+<tr>
+<td>23</td>
+<td>POST /search/batch answers every query</td>
+<td>12 queries in, 12 result sets out, 4 hits each</td>
+</tr>
+<tr>
+<td>24</td>
+<td>POST /upsert then find the new doc</td>
+<td>201, and the doc is findable by filter</td>
+</tr>
+<tr>
+<td>25</td>
+<td>POST /search with a bad vector returns 400</td>
+<td>wrong dims → 400, not 500</td>
+</tr>
+</tbody></table></div>
+<h3>Query surface</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>26</td>
+<td>sort by a field, both directions</td>
+<td><code>year:desc</code> and <code>year:asc</code> are monotone</td>
+</tr>
+<tr>
+<td>27</td>
+<td>missing sort values go last in both directions</td>
+<td>absent field never sorts first</td>
+</tr>
+<tr>
+<td>28</td>
+<td>offset paginates without overlap or gaps</td>
+<td>page(0,5) + page(5,5) equals one page of 10</td>
+</tr>
+<tr>
+<td>29</td>
+<td>sorted pagination is stable across pages</td>
+<td>no id repeats between pages</td>
+</tr>
+<tr>
+<td>30</td>
+<td>select returns only the requested fields</td>
+<td><code>text</code> absent, exactly one meta key</td>
+</tr>
+<tr>
+<td>31</td>
+<td>count matches a brute-force count</td>
+<td>4 000 rows with a <code>year</code>, unfiltered ≥ corpus</td>
+</tr>
+<tr>
+<td>32</td>
+<td><code>$and</code> / <code>$or</code> / <code>$not</code> / <code>$nor</code> compose</td>
+<td>counts are arithmetically consistent</td>
+</tr>
+<tr>
+<td>33</td>
+<td><code>$regex</code>, <code>$size</code>, <code>$all</code>, <code>$type</code>, <code>$exists</code>, <code>$startsWith</code></td>
+<td>each operator returns what it should</td>
+</tr>
+<tr>
+<td>34</td>
+<td>bad filters are rejected with the exact path</td>
+<td>error text contains <code>filter.year.$between</code></td>
+</tr>
+<tr>
+<td>35</td>
+<td>delete by id hides rows from search and stats</td>
+<td><code>liveRows</code> drops by 50, hits vanish</td>
+</tr>
+<tr>
+<td>36</td>
+<td>tombstones survive a reopen</td>
+<td>a fresh <code>open()</code> still hides them</td>
+</tr>
+<tr>
+<td>37</td>
+<td>update merges meta and removes null keys</td>
+<td><code>flagged: true</code> appears, <code>year: null</code> removes the key</td>
+</tr>
+<tr>
+<td>38</td>
+<td>delete by filter removes the updated rows</td>
+<td>count returns 0</td>
+</tr>
+<tr>
+<td>39</td>
+<td>no key is 401, read-only key cannot write</td>
+<td>401 / 200 / 403 / 401 matrix</td>
+</tr>
+<tr>
+<td>40</td>
+<td>rate limit returns 429 with <code>retry-after</code></td>
+<td><code>rps: 1</code> trips on the second call</td>
+</tr>
+<tr>
+<td>41</td>
+<td>/metrics, /ready, /filters answer</td>
+<td>Prometheus text, <code>ready: true</code>, <code>filterVersion: 2</code></td>
+</tr>
+<tr>
+<td>42</td>
+<td>sorted + projected search over HTTP</td>
+<td>3 hits, no <code>text</code>, numeric <code>meta.score</code></td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2><code>npm run test:prod</code> — test/production.ts (48 checks)</h2>
+<p>Sets up: 3 000 docs × 64 dims, 3 segments, int8 codes, plus a from-scratch
+reference implementation of the filter and sort semantics written independently
+of <code>src/</code>.</p>
+<h3>Differential (the important ones)</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>what it does</th>
+<th>a failure means</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>300 random filters match the reference count</td>
+<td>generates nested random filters, compares <code>count()</code> with a reference evaluator over the raw docs</td>
+<td>the DSL and the documented semantics disagree</td>
+</tr>
+<tr>
+<td>2</td>
+<td>search honours every random filter</td>
+<td>60 filtered searches, every hit re-checked against the reference</td>
+<td>results leak past their filter</td>
+</tr>
+<tr>
+<td>3</td>
+<td>40 random multi-key sorts match the reference order</td>
+<td>compares top-30 ids with a reference sort</td>
+<td>the comparator is wrong</td>
+</tr>
+<tr>
+<td>4</td>
+<td>ISO date strings sort chronologically</td>
+<td><code>2024-02-01</code> before <code>2024-10-05</code></td>
+<td>dates compare as text</td>
+</tr>
+</tbody></table></div>
+<h3>Pagination</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>5</td>
+<td>every page equals the same slice of one big page</td>
+<td>6 pages of 7 reproduce a 40-row page exactly, for score and sorted modes</td>
+</tr>
+<tr>
+<td>6</td>
+<td>offset past the end returns an empty page</td>
+<td>no error, <code>offset</code> echoed</td>
+</tr>
+</tbody></table></div>
+<h3>Adversarial</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>7</td>
+<td>NaN and Infinity vectors are rejected</td>
+<td><code>/finite/</code> error, not zero hits</td>
+</tr>
+<tr>
+<td>8</td>
+<td>wrong dimension and empty vector are rejected</td>
+<td>400-class errors</td>
+</tr>
+<tr>
+<td>9</td>
+<td>regex bomb and absurd filters are refused</td>
+<td>500-char pattern rejected; 40-deep nesting still answers</td>
+</tr>
+<tr>
+<td>10</td>
+<td>unicode, very long and duplicate-looking ids survive</td>
+<td>Hindi, emoji, 300-char, quote-bearing ids round-trip; <code>$contains</code> on a quote works</td>
+</tr>
+<tr>
+<td>11</td>
+<td>empty and null-ish payloads are handled</td>
+<td>docs without text/meta still searchable</td>
+</tr>
+</tbody></table></div>
+<h3>Concurrency, workers, HTTP</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>12</td>
+<td>searches racing upserts, deletes and updates stay consistent</td>
+<td>48 concurrent ops, none rejected, live rows exactly <code>before + 100 - 20</code></td>
+</tr>
+<tr>
+<td>13</td>
+<td>two threads return the same ids as one process</td>
+<td>7 query shapes identical</td>
+</tr>
+<tr>
+<td>14</td>
+<td>worker mode reports the same deleted-row accounting</td>
+<td><code>deletedRows</code> and <code>count()</code> agree with single-process</td>
+</tr>
+<tr>
+<td>15</td>
+<td>status codes and headers are what a client expects</td>
+<td>404/405/400/204, CORS header, <code>x-request-id</code> echoed</td>
+</tr>
+<tr>
+<td>16</td>
+<td>oversized body is refused without killing the server</td>
+<td>80 MB body → 4xx or dropped connection, <code>/health</code> still 200</td>
+</tr>
+<tr>
+<td>17</td>
+<td>upsert rejects a wrong-dimension vector and a missing id</td>
+<td>400</td>
+</tr>
+<tr>
+<td>18</td>
+<td>batch search rejects junk but serves a real batch</td>
+<td>400 for <code>[]</code> and a string, 200 for a real batch</td>
+</tr>
+<tr>
+<td>19</td>
+<td>delete + update validate their bodies</td>
+<td>400 for empty/unknown operators, 200 for a no-op filter</td>
+</tr>
+</tbody></table></div>
+<h3>Crash and soak</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>20</td>
+<td>SIGKILL during writes leaves a loadable database</td>
+<td>after <code>kill -9</code> mid-upsert: manifest parses, every segment&#39;s doc count matches the manifest, search works</td>
+</tr>
+<tr>
+<td>21</td>
+<td>3 000 mixed operations keep the invariants</td>
+<td>RSS growth &lt; 400 MB, <code>liveRows &lt;= rows</code>, <code>rows - liveRows == deletedRows</code></td>
+</tr>
+</tbody></table></div>
+<h3>Wave 2</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>22</td>
+<td>no malformed body can produce a 500</td>
+<td>115 hostile requests across 5 routes, every status &lt; 500</td>
+</tr>
+<tr>
+<td>23</td>
+<td>a malformed filter is refused, never silently ignored</td>
+<td><code>[]</code>, <code>&quot;lang=en&quot;</code>, <code>42</code> → 400 with a <code>filter</code> path (this was a tenant-leak bug)</td>
+</tr>
+<tr>
+<td>24</td>
+<td>duplicate ids behave consistently everywhere</td>
+<td>both copies stored, found, updated, deleted; delete is idempotent</td>
+</tr>
+<tr>
+<td>25</td>
+<td>an empty store answers instead of throwing</td>
+<td>0 hits, 0 rows, first upsert works</td>
+</tr>
+<tr>
+<td>26</td>
+<td>deleting everything leaves a consistent store</td>
+<td>0 live rows, sorted search empty, accounting exact</td>
+</tr>
+<tr>
+<td>27</td>
+<td>20 concurrent upserts all land in the manifest</td>
+<td>20 unique ids, 20 new segments, every file matches its manifest entry</td>
+</tr>
+<tr>
+<td>28</td>
+<td>concurrent deletes on one segment do not lose tombstones</td>
+<td>sum of deletes equals <code>deletedRows</code> after 5 parallel deletes</td>
+</tr>
+<tr>
+<td>29</td>
+<td>a restart preserves counts, tombstones and search results</td>
+<td>identical stats and ids after reopen</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h3>Wave 3 — payload index and tenant isolation</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>30</td>
+<td>the payload index is written, listed and answerable</td>
+<td><code>.idx</code> sidecar exists, <code>lang</code>/<code>year</code> are indexed, the id index has one entry per doc, the manifest lists the fields</td>
+</tr>
+<tr>
+<td>31</td>
+<td>a filtered search jumps through the index, and finds exactly the right rows</td>
+<td>the returned id set equals the reference filter&#39;s set, and <code>timings.indexed &gt; 0</code></td>
+</tr>
+<tr>
+<td>32</td>
+<td>indexed and non-indexed filters agree</td>
+<td>an indexed <code>{lang, year range}</code> count equals the reference; a range-only filter still scans and is still correct</td>
+</tr>
+<tr>
+<td>33</td>
+<td>lookup jumps straight to docs by id</td>
+<td>two real ids resolve to the right docs and segments, a missing id is skipped, 50 ids work, an empty list returns nothing</td>
+</tr>
+<tr>
+<td>34</td>
+<td>lookup respects tombstones</td>
+<td>a deleted id is not returned</td>
+</tr>
+<tr>
+<td>35</td>
+<td>update refreshes the payload index</td>
+<td>after <code>update</code>, a filter on the new field finds exactly the updated rows</td>
+</tr>
+<tr>
+<td>36</td>
+<td>tenant isolation is enforced, not just documented</td>
+<td>upsert without the tenant field → 400; unscoped search/count/delete → 400; scoped search returns only that tenant&#39;s doc; the first upsert over HTTP works (this was a bug)</td>
+</tr>
+</tbody></table></div>
+<h3>Wave 4 — key-bound tenants, writer lock, secure defaults</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>37</td>
+<td>a client cannot widen its tenant by editing the filter</td>
+<td>a key bound to <code>acme</code> gets its tenant injected, gets 403 asking for <code>globex</code> (search, count and lookup), and its upsert stamps <code>acme</code>; a read-only key cannot write; a doc claiming another tenant is 403</td>
+</tr>
+<tr>
+<td>38</td>
+<td>a second writer is refused by the lock</td>
+<td>in-process second store, a spawned second process, and a successful open after release; readers are never blocked</td>
+</tr>
+<tr>
+<td>39</td>
+<td>the server refuses to start without keys when asked</td>
+<td><code>--require-auth</code> with no keys throws at startup</td>
+</tr>
+<tr>
+<td>40</td>
+<td>CORS is not a wildcard once keys are configured</td>
+<td>no <code>access-control-allow-origin</code> header on a keyed server, and the lock is released when the server closes</td>
+</tr>
+</tbody></table></div>
+<h3>Wave 5 — durability, backups, hashed keys, audit log</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>check</th>
+<th>asserts</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>41</td>
+<td>a durable write leaves no temp file and survives a re-read</td>
+<td>content matches, no <code>.tmp</code> left behind</td>
+</tr>
+<tr>
+<td>42</td>
+<td>recovery sweeps temp files from an interrupted write</td>
+<td>two planted <code>.tmp</code> files removed, the directory still opens and answers</td>
+</tr>
+<tr>
+<td>43</td>
+<td>backup + restore round-trips the whole database</td>
+<td>snapshot verifies; the restored copy has identical rows, live/deleted counts, segment count and search results, including a tombstone</td>
+</tr>
+<tr>
+<td>44</td>
+<td>restore refuses to overwrite without <code>--force</code></td>
+<td><code>not empty</code> error, then succeeds with force</td>
+</tr>
+<tr>
+<td>45</td>
+<td>retention keeps only the newest snapshots</td>
+<td>4 snapshots, keep 2, the two oldest are gone</td>
+</tr>
+<tr>
+<td>46</td>
+<td>a corrupted segment is quarantined by repair</td>
+<td>verify reports it as unreadable; repair keeps 1, quarantines 1, the manifest is rebuilt, the survivor answers</td>
+</tr>
+<tr>
+<td>47</td>
+<td>hashed API keys authenticate without storing the secret</td>
+<td><code>sha256:&lt;hex&gt;</code> key accepts the plaintext token, a near-miss token is 401, no token is 401</td>
+</tr>
+<tr>
+<td>48</td>
+<td>the audit log records writes and refusals</td>
+<td>upsert/delete/auth_failed lines with the tenant, and the raw key never appears</td>
+</tr>
+</tbody></table></div>
+<h2>Benchmark suites</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>command</th>
+<th>what it measures</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>npm run bench</code></td>
+<td>100k × 128: build, load, recall sweep, quantisation A/B, latency, HTTP throughput, memory</td>
+</tr>
+<tr>
+<td><code>node dist/bench/eval.js --dir data --queries eval.jsonl</code></td>
+<td>retrieval quality on your own queries: recall@k, MRR, nDCG, weakest queries</td>
+</tr>
+<tr>
+<td><code>npm run scale</code></td>
+<td>400k × 128: cold load, RSS, p50/p95, recall, bytes per vector, extrapolation to 1e6…1e12</td>
+</tr>
+<tr>
+<td><code>node dist/bench/matrix.js --phase sweep --rows 200000 --dim 128 --shape clustered</code></td>
+<td>topCells × quantisation grid with recall and rescore depth</td>
+</tr>
+<tr>
+<td><code>--phase features</code></td>
+<td>every API operation with p50/p95/qps</td>
+</tr>
+<tr>
+<td><code>--phase shapes</code></td>
+<td>the same settings on four different data distributions</td>
+</tr>
+<tr>
+<td><code>--report</code></td>
+<td>regenerates <code>docs/BENCHMARKS.md</code> from <code>bench/results.json</code></td>
+</tr>
+</tbody></table></div>
+<p>Results and the recommended settings derived from them: <code>docs/BENCHMARKS.md</code> and
+<code>docs/TUNING.md</code>.</p>
+<h2>What is not covered</h2>
+<ul>
+<li><strong>Multi-process writers.</strong> One writer per directory is the documented contract;
+nothing here tests two processes upserting the same directory.</li>
+<li><strong><code>compact</code> under load.</strong> The CLI is tested manually (<code>delete</code> → <code>compact --purge</code> → <code>stats</code>), not in the suite, because it rewrites segments a live
+process may be serving.</li>
+<li><strong>Disk-full and permission errors.</strong> Not simulated.</li>
+<li><strong>Very long uptimes.</strong> The soak is 3 000 operations, not days.</li>
+</ul>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/TESTING.md">Edit docs/TESTING.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

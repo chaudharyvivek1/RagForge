@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Durability and backups · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="durability">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Durability and backups</h1>
+<p>The question this answers: <strong>if the machine loses power or the process is killed,
+do I lose data?</strong> With the defaults in this version: no committed write is lost,
+and you can keep rolling copies in a separate folder.</p>
+<h2>What happens on a crash, step by step</h2>
+<p>Every mutation follows the same shape:</p>
+<pre><code>write the new bytes to &lt;file&gt;.&lt;pid&gt;.&lt;rand&gt;.tmp   (fsync)
+rename the temp file over &lt;file&gt;                (atomic)
+fsync the directory                             (the rename itself is durable)
+</code></pre>
+<p>Before this version the first and third steps were missing: <code>rename</code> gave
+<em>atomicity</em> (a reader never saw a half-written file) but not <em>durability</em> — a power
+cut could leave a correctly named, <strong>zero-length</strong> file, because the directory
+entry can reach disk before the file&#39;s data does. That is now closed
+(<code>src/fsutil.ts</code>).</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operation</th>
+<th>what is fsynced</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>upsert</code></td>
+<td>segment JSON, <code>.vec</code>, <code>.i8</code>/<code>.b1</code>, <code>.idx</code>, then the manifest</td>
+</tr>
+<tr>
+<td><code>update</code></td>
+<td>the rewritten segment JSON + <code>.idx</code>, then the manifest</td>
+</tr>
+<tr>
+<td><code>delete</code></td>
+<td>the <code>.del</code> tombstone file</td>
+</tr>
+<tr>
+<td><code>compact</code>, <code>ingest</code>, <code>repair</code></td>
+<td>every file they write</td>
+</tr>
+</tbody></table></div>
+<p>Cost, measured on this box (1 000 docs in 5 segments):</p>
+<pre><code>fsync on    439 ms   ~2 300 docs/s
+fsync off   132 ms   ~7 500 docs/s
+</code></pre>
+<p>You pay about <strong>3× on write throughput</strong> for the guarantee. For a one-off bulk
+load you can opt out with <code>--no-fsync</code> on <code>cli ingest</code> (or <code>RAGFORGE_FSYNC=off</code>) and
+re-run the load if it dies; for anything a user waits on, leave it on.</p>
+<h2>Recovery: what the server does by itself</h2>
+<ol>
+<li><strong>Stray temp files</strong> from an interrupted write are swept at startup
+(<code>recovery: removed N temp file(s)</code>).</li>
+<li><strong>Tombstones, sidecars and indexes are optional at load</strong> — a missing <code>.del</code> or
+<code>.idx</code> degrades to &quot;nothing deleted&quot; / &quot;no payload index&quot; instead of failing.</li>
+<li><strong>A killed writer&#39;s lock</strong> is taken over: the <code>.writer.lock</code> records the pid, and
+a lock from a dead process (or older than 120 s) does not block the next start.</li>
+</ol>
+<p>What it does <strong>not</strong> do by itself: repair a segment file that was already
+corrupted on disk (bit rot, a truncated copy, a bad edit). That is <code>cli repair</code>.</p>
+<h2><code>cli repair</code></h2>
+<pre><code class="language-bash">node dist/src/cli.js repair --dir data
+</code></pre>
+<ul>
+<li>sweeps temp files,</li>
+<li>moves any segment file that cannot be parsed (and its sidecars) into
+<code>data/quarantine/</code> — <strong>nothing is deleted</strong>,</li>
+<li>rebuilds <code>manifest.json</code> from the survivors,</li>
+<li>re-verifies the result and prints what it kept, quarantined and what still fails.</li>
+</ul>
+<p>Verified end to end: truncate a segment to half its bytes → <code>repair</code> quarantines
+that one file, keeps the other, <code>verify</code> returns OK, and the surviving segment
+still answers queries.</p>
+<h2>Backups: a folder of copies</h2>
+<p>Two ways, same code path (<code>src/backup.ts</code>):</p>
+<p><strong>From the server, on a timer</strong> — the answer to &quot;keep a backup folder&quot;:</p>
+<pre><code class="language-bash">node dist/src/server.js --dir /var/lib/ragforge --port 8080 \
+  --backup-dir /mnt/backups/ragforge --backup-interval-min 60 --backup-keep 7
+</code></pre>
+<p>It takes one snapshot at startup, then every 60 minutes, keeping the newest 7.
+Each snapshot is a full, self-consistent copy in <code>…/&lt;timestamp&gt;/</code>. Put
+<code>--backup-dir</code> on a <strong>different disk</strong> from <code>--dir</code>; a backup on the same disk
+survives a process crash but not a disk failure.</p>
+<p><strong>By hand:</strong></p>
+<pre><code class="language-bash">node dist/src/cli.js backup  --dir data --out backups/$(date +%F) --keep 7
+node dist/src/cli.js restore --from backups/2026-11-27 --dir data          # refuses a non-empty target
+node dist/src/cli.js restore --from backups/2026-11-27 --dir data --force  # overwrite on purpose
+</code></pre>
+<h3>Why a snapshot is consistent, and a plain <code>cp</code> is not</h3>
+<p>Segments are immutable, but three things are not: <code>update</code> rewrites a segment&#39;s
+JSON, <code>delete</code> writes a <code>.del</code>, and every segment has sidecar files. A copy that
+overlaps a write can capture a segment and its index from different moments.</p>
+<p><code>snapshotTo</code> therefore:</p>
+<ol>
+<li>reads the manifest and copies exactly the files it references,</li>
+<li><strong>re-reads the manifest</strong> — if <code>updatedAt</code> moved, a write landed mid-copy and it
+retries (3 attempts by default),</li>
+<li>verifies the copy: doc counts match the manifest, every <code>.vec</code> is exactly
+<code>rows × dim × 4</code> bytes, every referenced <code>.idx</code> was copied.</li>
+</ol>
+<p>It prints whether the copy was stable on the first attempt or needed a retry, and
+exits non-zero if it could not get a stable one.</p>
+<h3>Restore is verified, not hopeful</h3>
+<p><code>restoreFrom</code> verifies the snapshot <em>before</em> touching the target, refuses a
+non-empty target without <code>--force</code>, then copies and fsyncs. The test asserts the
+restored directory has identical row counts, live/deleted counts, segment count
+and search results to the original — including a tombstone that must survive.</p>
+<h2>What this still does not protect against</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>failure</th>
+<th>status</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>process killed mid-write</td>
+<td>covered — atomic + fsync + sweep</td>
+</tr>
+<tr>
+<td>power loss mid-write</td>
+<td>covered — fsync before rename</td>
+</tr>
+<tr>
+<td>disk corruption / bad edit</td>
+<td><code>cli repair</code> quarantines, does not recover the data</td>
+</tr>
+<tr>
+<td>disk failure</td>
+<td>only a backup on another disk helps — set <code>--backup-dir</code></td>
+</tr>
+<tr>
+<td>ransomware / accidental <code>rm -rf</code></td>
+<td>off-site copies; nothing here prevents it</td>
+</tr>
+<tr>
+<td>two hosts on one shared directory</td>
+<td>not safe — the lock is per host (see <code>docs/AUDIT.md</code>)</td>
+</tr>
+</tbody></table></div>
+<h2>Recommended production settings</h2>
+<pre><code class="language-bash">node dist/src/server.js \
+  --dir /var/lib/ragforge \
+  --backup-dir /mnt/backups/ragforge --backup-interval-min 30 --backup-keep 14 \
+  --audit-log /var/log/ragforge/audit.jsonl \
+  --require-auth --tenant-field tenant
+</code></pre>
+<p>and a nightly <code>cli verify --dir /var/lib/ragforge</code> from cron, which is cheap and
+catches a truncated file before a query does.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/DURABILITY.md">Edit docs/DURABILITY.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

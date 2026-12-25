@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Implementation · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="implementation">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Implementation</h1>
+<p>How the engine is built, why each choice was made, and where to touch it when you
+extend it. Read <code>docs/API.md</code> first if you only want to use it.</p>
+<ul>
+<li><a href="#file-map">File map</a></li>
+<li><a href="#on-disk-format">On-disk format</a></li>
+<li><a href="#the-query-pipeline">The query pipeline</a></li>
+<li><a href="#the-kernels-and-why">The kernels, and why</a></li>
+<li><a href="#building-an-index-ivf">Building an index (IVF)</a></li>
+<li><a href="#quantisation">Quantisation</a></li>
+<li><a href="#writes-deletes-compaction">Writes, deletes, compaction</a></li>
+<li><a href="#concurrency-model">Concurrency model</a></li>
+<li><a href="#invariants">Invariants</a></li>
+<li><a href="#how-to-extend">How to extend</a></li>
+</ul>
+<hr>
+<h2>File map</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>file</th>
+<th>lines</th>
+<th>responsibility</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>src/types.ts</code></td>
+<td>215</td>
+<td>every shared type: segment file, manifest, search options, hits, timings</td>
+</tr>
+<tr>
+<td><code>src/math.ts</code></td>
+<td>303</td>
+<td>kernels (<code>dotOff</code>, <code>l2SqOff</code>, <code>intDotOff</code>, <code>hammingOff</code>, <code>packBits</code>), <code>TopK</code>, <code>minMax</code>, <code>mmrSelect</code>, PRNG</td>
+</tr>
+<tr>
+<td><code>src/filter.ts</code></td>
+<td>421</td>
+<td>filter DSL v2: validation, compilation, compiled-filter cache</td>
+</tr>
+<tr>
+<td><code>src/sort.ts</code></td>
+<td>236</td>
+<td>sort spec parsing, value extraction, comparator</td>
+</tr>
+<tr>
+<td><code>src/lexical.ts</code></td>
+<td>100</td>
+<td>tokenizer, inverted index, BM25</td>
+</tr>
+<tr>
+<td><code>src/segment.ts</code></td>
+<td>545</td>
+<td>segment read/write, IVF build, tombstones, payload rewrite</td>
+</tr>
+<tr>
+<td><code>src/scan.ts</code></td>
+<td>220</td>
+<td>the scan: three scoring paths, candidate emission</td>
+</tr>
+<tr>
+<td><code>src/store.ts</code></td>
+<td>960</td>
+<td><code>VectorStore</code>: open, route, search, count, upsert, update, delete, rescore, stats</td>
+</tr>
+<tr>
+<td><code>src/pool.ts</code></td>
+<td>348</td>
+<td>worker pool: sharding, scan fan-out, rescore round-trip</td>
+</tr>
+<tr>
+<td><code>src/worker.ts</code></td>
+<td>152</td>
+<td>worker thread: loads its shard, scans, rescores, honours tombstones</td>
+</tr>
+<tr>
+<td><code>src/server.ts</code></td>
+<td>639</td>
+<td>HTTP: routing, auth, rate limit, metrics, logging, config</td>
+</tr>
+<tr>
+<td><code>src/cli.ts</code></td>
+<td>435</td>
+<td>demo / ingest / reindex / compact / stats / search / count / delete</td>
+</tr>
+<tr>
+<td><code>src/corpus.ts</code></td>
+<td>90</td>
+<td>synthetic corpus for demos and tests</td>
+</tr>
+<tr>
+<td><code>bench/*.ts</code></td>
+<td>959</td>
+<td>throughput bench, scale probe, matrix harness, data shapes</td>
+</tr>
+<tr>
+<td><code>test/*.ts</code></td>
+<td>1630</td>
+<td>42 feature checks + 29 adversarial checks</td>
+</tr>
+</tbody></table></div>
+<p>No runtime dependencies. <code>typescript</code> and <code>@types/node</code> are dev-only.</p>
+<h2>On-disk format</h2>
+<pre><code>data/
+  manifest.json          the router table
+  segments/
+    seg-0000.json        docs + cells (+ inline vectors)
+    seg-0000.vec         float32 vectors, row-major, little-endian
+    seg-0000.i8          int8 codes, 1 byte per value
+    seg-0000.b1          1-bit codes, 32 values per int32
+    seg-0000.del         tombstoned row ids
+  trash/                 segments parked by compact
+</code></pre>
+<p><strong>manifest.json</strong> — one entry per segment: <code>{id, path, count, dim, metric, nlist, centroids, bytes, quantized, binary}</code>. The router only needs this file, so it can
+choose segments without opening any of them. Replaced atomically via
+<code>rename(2)</code>.</p>
+<p><strong>seg-XXXX.json</strong> — <code>{id, version, dim, metric, count, normalized, cells[], docs[], vectors?|vectorsFile?, codesFile?, quantScale?, bitsFile?, bitsPerRow?}</code>.</p>
+<ul>
+<li><code>cells[i] = {c: centroid, ids: [local row ids]}</code> — the segment&#39;s own coarse
+quantiser, so a segment is searchable on its own.</li>
+<li><code>docs[i]</code> is parallel to <code>vectors[i]</code>. Vectors go to a sidecar when the segment
+is large (<code>binary: true</code> at write time).</li>
+<li>Every segment is immutable except for <code>docs</code> (payload updates) and <code>.del</code>
+(tombstones).</li>
+</ul>
+<h2>The query pipeline</h2>
+<p><code>VectorStore.search()</code> in <code>src/store.ts</code>, in order:</p>
+<ol>
+<li><strong><code>prepareQuery</code></strong> — validate dims and finiteness, normalise for cosine,
+reject an all-zero query. → <code>Float32Array</code></li>
+<li><strong><code>plan</code></strong> — score the query against every segment&#39;s centroids (cosine, since
+centroids are unit length), keep the top <code>topSegments</code> (default: all), then
+inside each segment keep the closest <code>topCells</code> cells and merge their row ids
+into one <code>Int32Array</code>. Segments with ≤ 256 rows skip cell pruning.</li>
+<li><strong><code>scanPlan</code> → <code>scanOne</code></strong> (<code>src/scan.ts</code>) — walk the planned rows, skip
+tombstones and filter rejects <em>before</em> scoring, push scores into a bounded
+<code>TopK</code> sized <code>max(keep, rescore)</code>.</li>
+<li><strong><code>rescoreCands</code></strong> — one global pass: sort merged candidates by the coarse
+score, rescore the best <code>rescore</code> exactly against the float32 copy, and keep
+<strong>only</strong> the rescored ones (mixing scales lets approximate scores outrank
+exact ones).</li>
+<li><strong><code>finalize</code></strong> — optional hybrid fusion (min-max normalised), sort, optional
+MMR, <code>minScore</code>, <code>offset</code>, <code>k</code>, hydrate docs with optional projection.</li>
+</ol>
+<p>Sorted queries take a different branch: <code>scanOne</code> collects every matching routed
+row (<code>collect</code> mode), <code>compareValues</code> orders them by precomputed sort keys, then
+<code>offset</code>/<code>k</code> slice the page.</p>
+<h2>The kernels, and why</h2>
+<p>Measured on this box (128 dims, per row):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>kernel</th>
+<th>time/row</th>
+<th>note</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>float32 dot (<code>dotOff</code>)</td>
+<td>~0.66 µs</td>
+<td>the default; best per-element throughput in V8</td>
+</tr>
+<tr>
+<td>int8 dot (<code>intDotOff</code>)</td>
+<td>~0.75 µs</td>
+<td>4× fewer bytes, but V8&#39;s <code>Int8Array</code> access is slower per element</td>
+</tr>
+<tr>
+<td>1-bit Hamming (<code>hammingOff</code>)</td>
+<td>~0.15 µs</td>
+<td>4 loads + 4 popcounts per 128 dims instead of 128 multiplies</td>
+</tr>
+</tbody></table></div>
+<p>That ordering is why quantisation is a memory decision here, not a speed one: the
+scan is bound by per-element work in JS, not by bytes read. The 1-bit path is
+genuinely 4–5× faster because it does 32× fewer arithmetic operations, but its
+ranking is coarse, so it needs a deep rescore.</p>
+<p><code>TopK</code> is a bounded min-heap over two preallocated typed arrays — no allocation
+per row. <code>mmrSelect</code> runs over the candidate pool only, never the corpus.</p>
+<h2>Building an index (IVF)</h2>
+<p><code>buildIvf</code> in <code>src/segment.ts</code>:</p>
+<ol>
+<li>k-means++ seeding on a random sample (<code>sampleCap</code> 4 000 rows, so build time
+stays linear for big segments).</li>
+<li>6 Lloyd iterations on that sample.</li>
+<li>One assignment pass over all rows (<code>assignCells</code>).</li>
+<li>Cells are stored as <code>{centroid, row ids}</code> inside the segment; centroids are
+also copied into the manifest for routing.</li>
+</ol>
+<p>Default <code>nlist = clamp(round(sqrt(count)), 4, 256)</code>. Rationale: the routing cost
+is <code>nlist × dim</code> per segment per query, and each probe scans <code>count / nlist</code> rows,
+so <code>sqrt(count)</code> keeps both terms balanced. Measured effect of the cell budget is
+in <code>docs/BENCHMARKS.md</code> — cost is linear in rows scored, recall saturates early.</p>
+<h2>Quantisation</h2>
+<p>Written at build time, next to the float32 copy:</p>
+<ul>
+<li><strong>int8</strong>: one global <code>quantScale = max|v| / 127</code> per segment; codes are
+<code>round(v / scale)</code>. A query is quantised with <strong>its own</strong> scale, so
+<code>dot ≈ intDot × scaleSegment × scaleQuery</code> — a single multiply, no clipping.</li>
+<li><strong>binary</strong>: sign bits packed 32 per <code>int32</code>; the score is <code>dim − 2 × hamming</code>.</li>
+</ul>
+<p>At query time <code>search()</code> packs the query once (<code>packBits</code> / <code>quantizeInt8</code>) and
+<code>scanOne</code> picks the path per segment: binary if it has bits and the caller did not
+ask for int8, else int8, else float32. Asking for codes a segment does not have
+falls back to float32 — <code>timings.mode</code> always reports what ran.</p>
+<p>Rescoring defaults follow the codes on disk: 32 candidates for int8, 512 for
+1-bit, both measured (see <code>docs/TUNING.md</code>).</p>
+<h2>Writes, deletes, compaction</h2>
+<ul>
+<li><strong>upsert</strong> — <code>enqueueWrite</code> serialises it, <code>nextSegmentId</code> allocates the id,
+<code>writeSegment</code> builds cells and codes, <code>writeManifest</code> swaps the manifest
+atomically. The queue is what stops two concurrent upserts from picking the
+same id or colliding on a temp file (both were real bugs; see
+<code>docs/TESTING.md</code>).</li>
+<li><strong>delete</strong> — computes rows to kill, writes <code>seg-XXXX.del</code> (<code>{rows: [...]}</code>),
+updates the in-memory mask, and tells the owning worker thread. Nothing is
+rewritten, so a delete is O(rows touched) and crash-safe.</li>
+<li><strong>update</strong> — <code>rewriteSegmentDocs</code> parses the segment, mutates <code>docs</code>, writes to
+a temp file and renames. Vectors are untouched; the BM25 index is dropped and
+rebuilt lazily.</li>
+<li><strong>compact</strong> (<code>src/cli.ts</code>) — purges tombstoned rows segment by segment (and
+deletes a segment whose rows are all dead), then merges segments below
+<code>--min</code> rows into a new one, parking the originals in <code>data/trash/</code>.</li>
+</ul>
+<h2>Concurrency model</h2>
+<p>One event loop per process. Everything CPU-bound (scan, sort, rescore) runs
+synchronously inside a request handler, which is why one process saturates one
+core and why <code>maxInflight</code> exists.</p>
+<p><code>--workers N</code> shards segments across threads: each thread loads a disjoint set
+(so total RAM is unchanged), the master keeps docs + cell ids + centroids for
+routing, and only the threads that own a routed segment receive the scan. The
+rescore step is a second round-trip to the owning thread, so exact scores never
+have to be computed in the master.</p>
+<p>Writes are serialised per store (<code>writeQueue</code>), and manifest writes are serialised
+per directory (<code>manifestLocks</code>) with a unique temp name per write.</p>
+<h2>Invariants</h2>
+<p>Break one of these and the tests will tell you:</p>
+<ol>
+<li><code>rows − liveRows == deletedRows</code>, always.</li>
+<li>A query never returns a row whose tombstone is set, in either execution mode.</li>
+<li><code>search({exact: true, quantize: &#39;off&#39;})</code> equals brute force over the same docs.</li>
+<li>Manifest entry <code>count</code> equals the segment file&#39;s <code>docs.length</code>.</li>
+<li>A rescored candidate set is never mixed with un-rescored scores.</li>
+<li><code>rescore &gt;= k + offset</code> (clamped), so the answer is never short.</li>
+<li>Sort order is total: missing values last, ties broken by <code>id</code>.</li>
+<li>A malformed filter is an error, never a pass-through.</li>
+<li>Every write is atomic: temp file then <code>rename</code>.</li>
+<li>Worker mode returns byte-identical id lists to single-process mode.</li>
+</ol>
+<h2>How to extend</h2>
+<p><strong>A new filter operator</strong> — <code>src/filter.ts</code>: add it to <code>OPS</code>, validate its
+argument in <code>validateFilter</code>, compile it in <code>compileField</code>, then add it to the
+reference evaluator in <code>test/production.ts</code> (<code>refMatch</code>) so the differential test
+covers it. That test is the reason a new operator cannot silently disagree with
+its documentation.</p>
+<p><strong>A new metric</strong> — <code>src/math.ts</code> (a kernel), <code>src/types.ts</code> (<code>Metric</code>),
+<code>src/scan.ts</code> (<code>scoreRow</code> branch), <code>src/segment.ts</code> (normalisation at write time).
+Then add a check to <code>test/smoke.ts</code> comparing against a brute-force implementation.</p>
+<p><strong>A new code type</strong> — <code>src/segment.ts</code> (write + load), <code>src/scan.ts</code> (a scoring
+branch), <code>src/store.ts</code> (<code>quantize</code> mode selection and the rescore default), and a
+row in the shapes benchmark. Expect to add a test for the &quot;codes without a
+float32 copy&quot; path.</p>
+<p><strong>A new endpoint</strong> — <code>src/server.ts</code>: add it to <code>handle()</code>, to the <code>/help</code> map, to
+the auth write-list if it mutates, and to <code>docs/API.md</code>. If it can fail on user
+input, add it to the &quot;no malformed body can produce a 500&quot; list in
+<code>test/production.ts</code>.</p>
+<p><strong>A new storage backend</strong> — everything goes through <code>LoadedSegment</code>
+(<code>src/segment.ts</code>) and <code>ManifestSegmentEntry</code>. Implement <code>loadSegment</code> for your
+format, keep <code>data</code>/<code>codes</code>/<code>bits</code>/<code>cells</code>/<code>docs</code> populated, and the rest of the
+engine works unchanged.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/IMPLEMENTATION.md">Edit docs/IMPLEMENTATION.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

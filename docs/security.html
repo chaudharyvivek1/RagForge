@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Security · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="security">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Security</h1>
+<p>What is enforced in code, what is a deployment responsibility, and what is not
+covered. Written for a multi-tenant RAG deployment (the HR/payroll case), where
+the failure that matters is one company reading another company&#39;s documents.</p>
+<h2>The control that matters: tenant bound to the key</h2>
+<p>A tenant <em>filter</em> is not a security boundary — a client can edit a filter. The
+tenant is therefore bound to the API key, and the server injects it:</p>
+<pre><code class="language-bash">RAGFORGE_KEYS=&#39;{&quot;sk_acme&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;tenant&quot;:&quot;acme&quot;},
+              &quot;sk_globex&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;tenant&quot;:&quot;globex&quot;}}&#39; \
+  node dist/src/server.js --dir data --tenant-field tenant --require-auth
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>surface</th>
+<th>what the key&#39;s tenant does</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>/search</code>, <code>/search/batch</code></td>
+<td>injected into every filter; a request naming another tenant → <strong>403</strong></td>
+</tr>
+<tr>
+<td><code>/count</code>, <code>/update</code>, <code>/delete</code></td>
+<td>same injection, same 403</td>
+</tr>
+<tr>
+<td><code>/lookup</code></td>
+<td>results filtered to the key&#39;s tenant, whatever the body asks for</td>
+</tr>
+<tr>
+<td><code>/upsert</code></td>
+<td>the tenant is stamped onto every doc; a doc claiming another tenant → <strong>403</strong></td>
+</tr>
+</tbody></table></div>
+<p>A key with <strong>no</strong> tenant bound still has to supply the filter itself, and the
+server prints a warning naming that key at startup — that is the &quot;trusted
+backend&quot; mode, and it is a weaker guarantee. Bind a tenant to every key in a
+multi-tenant deployment.</p>
+<p>Tested: <code>a client cannot widen its tenant by editing the filter</code> — upsert as acme,
+then try to search, count and look up as globex.</p>
+<h2>Keys</h2>
+<ul>
+<li><strong>Hashed at rest.</strong> Write a key as <code>sha256:&lt;64 hex&gt;</code> and only the digest is
+stored; a leaked config file or a log line cannot be replayed as a credential.
+The plaintext form still works for local development.<pre><code class="language-bash">node -e &quot;console.log(&#39;sha256:&#39;+require(&#39;crypto&#39;).createHash(&#39;sha256&#39;).update(process.argv[1]).digest(&#39;hex&#39;))&quot; sk_live_abc
+</code></pre>
+</li>
+<li><strong>Compared in constant time</strong> (<code>crypto.timingSafeEqual</code>) for both plaintext and
+hashed keys.</li>
+<li><strong>Scopes</strong>: <code>ro</code> cannot call <code>/upsert</code>, <code>/update</code> or <code>/delete</code> (403).</li>
+<li><strong>Rate limit</strong> per key (<code>rps</code>), token bucket, <code>429</code> + <code>retry-after</code>.</li>
+<li>Keys are never logged: the access log prints the key&#39;s <code>name</code>, and the audit log
+prints the tenant and event, never the token (asserted in the tests).</li>
+</ul>
+<h2>Audit trail</h2>
+<pre><code class="language-bash">node dist/src/server.js --audit-log /var/log/ragforge/audit.jsonl …
+</code></pre>
+<p>One JSON line per event: <code>{ts, event, tenant, rows, segment, path, requestId}</code>.
+Events: <code>upsert</code>, <code>update</code>, <code>delete</code>, <code>scope_denied</code>, <code>auth_failed</code>. Appends are
+fire-and-forget so an audit write can never fail a request — ship the file to your
+log store if you need it tamper-evident.</p>
+<h2>Transport and defaults</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>item</th>
+<th>default</th>
+<th>production advice</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>auth</td>
+<td>off, with a startup warning</td>
+<td><code>--require-auth</code> refuses to start without keys</td>
+</tr>
+<tr>
+<td>CORS</td>
+<td><code>*</code> <strong>only when no keys</strong></td>
+<td>with keys, no cross-origin header unless <code>--cors</code> is set</td>
+</tr>
+<tr>
+<td>TLS</td>
+<td>not in-process</td>
+<td>terminate at nginx/caddy/ALB; keep the app on a private port</td>
+</tr>
+<tr>
+<td>body limit</td>
+<td>64 MiB</td>
+<td>lower it if your documents are small</td>
+</tr>
+<tr>
+<td>concurrency</td>
+<td>1024 in flight, then 503</td>
+<td>a cheap backpressure valve</td>
+</tr>
+<tr>
+<td>data directory</td>
+<td>any</td>
+<td><code>chmod 700</code>, owned by the service user</td>
+</tr>
+</tbody></table></div>
+<h2>What is <em>not</em> covered</h2>
+<ul>
+<li><strong>Encryption at rest.</strong> Payload and vectors are plaintext files. If the disk is
+stolen or the volume snapshot leaks, the data is readable. Full-disk encryption
+(LUKS, EBS encryption) is the practical answer today; encrypting inside the
+engine would also blind the payload index, which is a design change, not a flag.</li>
+<li><strong>Per-document ACLs.</strong> Tenant isolation is per key. For &quot;this employee may read
+this document&quot;, put the ACL in the payload and filter on it
+(<code>{&quot;acl&quot;:{&quot;$in&quot;:[userId,&quot;everyone&quot;]}}</code>) — the payload index answers that.</li>
+<li><strong>Key rotation with overlap.</strong> Restart with the new key set; old keys stop
+working immediately. Two keys can coexist, so rotation is &quot;add new, remove old&quot;.</li>
+<li><strong>mTLS, OIDC, SSO.</strong> Out of scope; put an identity-aware proxy in front.</li>
+</ul>
+<h2>Hardening checklist</h2>
+<ol>
+<li><code>--require-auth</code> and a key per tenant, each with <code>tenant</code> set.</li>
+<li><code>--tenant-field</code> matching the field your documents actually carry.</li>
+<li><code>--audit-log</code> on a volume you keep.</li>
+<li><code>--backup-dir</code> on a different disk (<code>docs/DURABILITY.md</code>).</li>
+<li>TLS at the proxy, app bound to a private interface.</li>
+<li><code>chmod 700</code> on the data directory and <code>chmod 600</code> on the env file.</li>
+<li>Nightly <code>cli verify</code> and a restore rehearsal once a quarter.</li>
+<li><code>--rate-limit</code> as a backstop against a runaway client.</li>
+</ol>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/SECURITY.md">Edit docs/SECURITY.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

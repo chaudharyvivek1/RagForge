@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>API reference · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="api">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>API reference</h1>
+<p>Two surfaces, one engine: an HTTP server and a TypeScript library. Everything the
+HTTP API does is a method call on <code>VectorStore</code>; nothing is server-only.</p>
+<ul>
+<li><a href="#http-endpoints">HTTP endpoints</a></li>
+<li><a href="#search-options">Search options</a></li>
+<li><a href="#filter-dsl">Filter DSL</a></li>
+<li><a href="#sort-spec">Sort spec</a></li>
+<li><a href="#library-api">Library API</a></li>
+<li><a href="#errors">Errors</a></li>
+</ul>
+<hr>
+<h2>HTTP endpoints</h2>
+<p>Base URL is whatever you passed to <code>--port</code> (default <code>8080</code>). All bodies are JSON.
+Every response carries <code>x-request-id</code>; send your own and it is echoed back.</p>
+<h3>GET /health</h3>
+<p>Liveness only — no store access, always 200 while the process is up.</p>
+<pre><code class="language-json">{ &quot;ok&quot;: true, &quot;uptimeMs&quot;: 184213, &quot;requestId&quot;: &quot;m2x9-4ab1&quot; }
+</code></pre>
+<h3>GET /ready</h3>
+<p>Readiness. <code>503</code> until the manifest and segments are loaded. <strong>Use this for load
+balancers</strong>, not <code>/health</code>.</p>
+<pre><code class="language-json">{ &quot;ready&quot;: true, &quot;segments&quot;: 16 }
+</code></pre>
+<h3>GET /stats</h3>
+<pre><code class="language-json">{
+  &quot;dir&quot;: &quot;/var/lib/ragforge&quot;, &quot;dim&quot;: 128, &quot;metric&quot;: &quot;cosine&quot;,
+  &quot;segments&quot;: 16, &quot;rows&quot;: 200000, &quot;liveRows&quot;: 199480, &quot;deletedRows&quot;: 520,
+  &quot;vectorBytes&quot;: 102400000, &quot;codeBytes&quot;: 25600000, &quot;quantizedSegments&quot;: 16,
+  &quot;binarySegments&quot;: 0, &quot;segmentBytes&quot;: 158331904,
+  &quot;workers&quot;: 1, &quot;workerRows&quot;: 200000, &quot;loadMs&quot;: 2267.9, &quot;uptimeMs&quot;: 184213,
+  &quot;perSegment&quot;: [{ &quot;id&quot;: &quot;seg-0000&quot;, &quot;rows&quot;: 12500, &quot;nlist&quot;: 64, &quot;bytes&quot;: 9895744 }]
+}
+</code></pre>
+<h3>GET /segments</h3>
+<p>The router table: id, path, rows, nlist, bytes, quantisation, creation time.</p>
+<h3>GET /segment/:id?offset=0&amp;limit=20</h3>
+<p>Preview the docs of one segment file. <code>limit</code> is capped at 200.</p>
+<h3>GET /metrics</h3>
+<p>Prometheus text. Series: <code>ragforge_requests_total{route}</code>,
+<code>ragforge_responses_total{status}</code>, <code>ragforge_queries_total</code>,
+<code>ragforge_query_ms_total</code>, <code>ragforge_errors_total</code>, <code>ragforge_rows</code>,
+<code>ragforge_live_rows</code>, <code>ragforge_segments</code>, <code>ragforge_uptime_seconds</code>.</p>
+<h3>GET /filters</h3>
+<p>The filter and sort grammar, versioned (<code>filterVersion: 2</code>), so a client can
+discover it at runtime instead of hard-coding it.</p>
+<h3>POST /filters/validate</h3>
+<pre><code class="language-json">{ &quot;filter&quot;: { &quot;$or&quot;: [{ &quot;lang&quot;: &quot;en&quot; }] }, &quot;sort&quot;: &quot;year:desc&quot; }
+</code></pre>
+<p><code>200 {&quot;valid&quot;:true,&quot;filterVersion&quot;:2}</code> or <code>400</code> with the exact failing path.</p>
+<h3>POST /search</h3>
+<pre><code class="language-json">{
+  &quot;vector&quot;: [0.1, -0.2, ...],
+  &quot;k&quot;: 10,
+  &quot;offset&quot;: 0,
+  &quot;filter&quot;: { &quot;lang&quot;: &quot;en&quot;, &quot;year&quot;: { &quot;$gte&quot;: 2022 } },
+  &quot;sort&quot;: &quot;year:desc&quot;,
+  &quot;select&quot;: [&quot;id&quot;, &quot;text&quot;, &quot;meta.lang&quot;],
+  &quot;hybrid&quot;: 0.7,
+  &quot;mmr&quot;: 0,
+  &quot;minScore&quot;: 0.2,
+  &quot;topCells&quot;: 4,
+  &quot;rescore&quot;: 32,
+  &quot;quantize&quot;: &quot;auto&quot;
+}
+</code></pre>
+<p>Response:</p>
+<pre><code class="language-json">{
+  &quot;hits&quot;: [
+    { &quot;id&quot;: &quot;doc-0000123&quot;, &quot;score&quot;: 0.9312, &quot;vectorScore&quot;: 0.9312,
+      &quot;segment&quot;: &quot;seg-0003&quot;, &quot;doc&quot;: { &quot;id&quot;: &quot;doc-0000123&quot;, &quot;meta&quot;: { &quot;lang&quot;: &quot;en&quot; } } }
+  ],
+  &quot;timings&quot;: { &quot;route&quot;: 0.4, &quot;scan&quot;: 4.1, &quot;rescore&quot;: 0.3, &quot;merge&quot;: 0.05,
+               &quot;total&quot;: 4.85, &quot;scanned&quot;: 6436, &quot;rescored&quot;: 32,
+               &quot;mode&quot;: &quot;int8&quot;, &quot;segmentsTouched&quot;: 16 },
+  &quot;k&quot;: 10, &quot;offset&quot;: 0, &quot;truncated&quot;: false
+}
+</code></pre>
+<p><code>timings</code> is the diagnostic that matters: <code>scanned</code> tells you what the router
+skipped, <code>mode</code> tells you which code path ran, <code>rescored</code> how many candidates
+were repaired in float32, and <code>indexed</code> how many rows came from the payload index
+instead of a scan.</p>
+<h3>POST /search/batch</h3>
+<pre><code class="language-json">{ &quot;k&quot;: 5, &quot;queries&quot;: [ { &quot;vector&quot;: [...] }, { &quot;text&quot;: &quot;invoice&quot;, &quot;filter&quot;: { &quot;lang&quot;: &quot;en&quot; } } ] }
+</code></pre>
+<p>Up to 4 096 queries. Each entry takes the same options as <code>/search</code>; a top-level
+<code>k</code> overrides all of them. Returns <code>{results, count, totalMs}</code>.</p>
+<h3>GET /index</h3>
+<p>What the payload index can and cannot answer, plus the vector side:</p>
+<pre><code class="language-json">{ &quot;payload&quot;: { &quot;indexedFields&quot;: [&quot;bucket&quot;,&quot;lang&quot;,&quot;score&quot;,&quot;topic&quot;,&quot;year&quot;],
+               &quot;indexedSegments&quot;: 16, &quot;segments&quot;: 16,
+               &quot;answerable&quot;: &quot;equality and $in on an indexed field (including inside $and)&quot;,
+               &quot;notAnswerable&quot;: &quot;range, $regex, $contains, $or, $nor, $not&quot;,
+               &quot;idLookup&quot;: true },
+  &quot;vector&quot;: { &quot;index&quot;: &quot;IVF cells per segment&quot;, &quot;jump&quot;: &quot;centroid -&gt; cell -&gt; rows&quot; } }
+</code></pre>
+<h3>POST /lookup</h3>
+<p>Direct jump by document id — no vector work, no scan:</p>
+<pre><code class="language-json">{ &quot;ids&quot;: [&quot;doc-0000123&quot;, &quot;doc-0000999&quot;] }
+</code></pre>
+<p>Returns <code>{hits: [{id, doc, segment}], count, timingsMs}</code>. Deleted ids are skipped.
+Max 10 000 ids per call.</p>
+<h3>POST /count</h3>
+<pre><code class="language-json">{ &quot;filter&quot;: { &quot;year&quot;: { &quot;$gte&quot;: 2022 } } }
+</code></pre>
+<p><code>{ &quot;count&quot;: 84213, &quot;timings&quot;: {...} }</code>. Counts live rows only (tombstones
+excluded), without scoring anything.</p>
+<h3>POST /upsert</h3>
+<pre><code class="language-json">{
+  &quot;docs&quot;: [{ &quot;id&quot;: &quot;doc-1&quot;, &quot;text&quot;: &quot;…&quot;, &quot;meta&quot;: { &quot;lang&quot;: &quot;en&quot; } }],
+  &quot;vectors&quot;: [[0.1, -0.2, ...]],
+  &quot;quantize&quot;: &quot;int8&quot;,
+  &quot;binary&quot;: true
+}
+</code></pre>
+<p>Appends one new segment and returns <code>201 {segment}</code>. <code>quantize</code> is <code>int8</code>
+(default), <code>binary</code>, or <code>false</code>. <code>binary</code> (boolean) controls whether the float32
+vectors go to a <code>.vec</code> sidecar rather than inline JSON.</p>
+<p>Constraints: one vector per doc, each exactly <code>dim</code> long, every doc needs a
+string <code>id</code>, no NaN or Infinity.</p>
+<h3>POST /update</h3>
+<pre><code class="language-json">{ &quot;ids&quot;: [&quot;doc-1&quot;], &quot;meta&quot;: { &quot;reviewed&quot;: true, &quot;stale&quot;: null } }
+{ &quot;filter&quot;: { &quot;year&quot;: 2019 }, &quot;meta&quot;: { &quot;archive&quot;: true }, &quot;replaceMeta&quot;: false }
+</code></pre>
+<p>Merges into <code>meta</code> (a <code>null</code> value deletes the key), optionally replaces <code>text</code>.
+Rewrites the affected segment files; it does <strong>not</strong> touch vectors, so it is not
+a re-embed. Returns <code>{updated, segments, timingsMs}</code>.</p>
+<h3>POST /delete</h3>
+<pre><code class="language-json">{ &quot;ids&quot;: [&quot;doc-1&quot;, &quot;doc-2&quot;] }
+{ &quot;filter&quot;: { &quot;year&quot;: { &quot;$lt&quot;: 2020 } } }
+</code></pre>
+<p>Writes tombstones — instant, crash-safe, no segment rewrite. Returns
+<code>{deleted, segments, timingsMs}</code>. Reclaim the space with <code>cli compact</code>.</p>
+<hr>
+<h2>Search options</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>field</th>
+<th>type</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>vector</code></td>
+<td>number[]</td>
+<td>–</td>
+<td>query embedding, must be <code>dim</code> long, finite</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>string</td>
+<td>–</td>
+<td>used for BM25; also the fallback vector if <code>vector</code> is absent</td>
+</tr>
+<tr>
+<td><code>k</code></td>
+<td>number</td>
+<td>10</td>
+<td>hits to return (HTTP caps at 1 000)</td>
+</tr>
+<tr>
+<td><code>offset</code></td>
+<td>number</td>
+<td>0</td>
+<td>skip this many ranked hits</td>
+</tr>
+<tr>
+<td><code>filter</code></td>
+<td>object</td>
+<td>–</td>
+<td><a href="#filter-dsl">filter DSL</a></td>
+</tr>
+<tr>
+<td><code>sort</code></td>
+<td>string | array</td>
+<td>–</td>
+<td><a href="#sort-spec">sort spec</a>; replaces score ranking</td>
+</tr>
+<tr>
+<td><code>select</code></td>
+<td>string[]</td>
+<td>–</td>
+<td>project doc fields</td>
+</tr>
+<tr>
+<td><code>metric</code></td>
+<td><code>cosine</code>|<code>dot</code>|<code>euclidean</code></td>
+<td>index metric</td>
+<td>per-query override</td>
+</tr>
+<tr>
+<td><code>topCells</code></td>
+<td>number</td>
+<td>10 % of nlist</td>
+<td>cells scanned per segment — the recall/speed dial</td>
+</tr>
+<tr>
+<td><code>topSegments</code></td>
+<td>number</td>
+<td>all</td>
+<td>limit how many segment files to open</td>
+</tr>
+<tr>
+<td><code>exact</code></td>
+<td>boolean</td>
+<td>false</td>
+<td>ignore routing, scan everything (ground truth)</td>
+</tr>
+<tr>
+<td><code>hybrid</code></td>
+<td>number</td>
+<td>1</td>
+<td>weight of the vector score when <code>text</code> is set (0..1)</td>
+</tr>
+<tr>
+<td><code>mmr</code></td>
+<td>number</td>
+<td>0</td>
+<td>MMR lambda for diversity (0 = off)</td>
+</tr>
+<tr>
+<td><code>minScore</code></td>
+<td>number</td>
+<td>–</td>
+<td>drop hits below this score</td>
+</tr>
+<tr>
+<td><code>includeVectors</code></td>
+<td>boolean</td>
+<td>false</td>
+<td>echo candidate vectors</td>
+</tr>
+<tr>
+<td><code>quantize</code></td>
+<td><code>auto</code>|<code>binary</code>|<code>int8</code>|<code>off</code></td>
+<td>auto</td>
+<td>which codes to scan with</td>
+</tr>
+<tr>
+<td><code>rescore</code></td>
+<td>number</td>
+<td>32 (int8) / 512 (binary)</td>
+<td>candidates repaired in float32; 0 = off</td>
+</tr>
+<tr>
+<td><code>sortLimit</code></td>
+<td>number</td>
+<td>20 000</td>
+<td>rows collected for a sorted query</td>
+</tr>
+</tbody></table></div>
+<p>Notes that bite:</p>
+<ul>
+<li><code>sort</code> makes the scan collect every routed row, so it costs ~4× a normal
+search. <code>truncated: true</code> means <code>sortLimit</code> cut it short.</li>
+<li>Pagination is prefix-stable while <code>offset + k &lt;= rescore</code>. With
+<code>quantize: &quot;off&quot;</code> it is exact at any depth.</li>
+<li><code>rescore</code> is clamped up to <code>k + offset</code>, so it can never starve the answer.</li>
+<li>Asking for <code>quantize: &quot;binary&quot;</code> on a segment that has only int8 codes falls
+back to the float32 path; <code>timings.mode</code> tells you what actually ran.</li>
+</ul>
+<hr>
+<h2>Filter DSL</h2>
+<p>Plain JSON, version 2. Portable: the same object works over HTTP, in a config
+file, in a queue message or as a library argument.</p>
+<pre><code class="language-json">{ &quot;lang&quot;: &quot;en&quot; }                                   equality
+{ &quot;tags&quot;: [&quot;ai&quot;, &quot;ml&quot;] }                           membership (shorthand for $in)
+{ &quot;year&quot;: { &quot;$gte&quot;: 2020, &quot;$lt&quot;: 2025 } }          range
+{ &quot;text&quot;: { &quot;$regex&quot;: &quot;^invoice&quot;, &quot;$options&quot;: &quot;i&quot; } }
+{ &quot;meta.source.url&quot;: { &quot;$startsWith&quot;: &quot;https&quot; } }  dotted path
+{ &quot;$and&quot;: [ {…}, { &quot;$or&quot;: [ {…}, {…} ] } ] }       logical
+{ &quot;$not&quot;: { &quot;lang&quot;: &quot;hi&quot; } }
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operator</th>
+<th>argument</th>
+<th>matches when</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>$eq</code> <code>$ne</code></td>
+<td>any</td>
+<td>equal / not equal (deep equality for objects and arrays)</td>
+</tr>
+<tr>
+<td><code>$gt</code> <code>$gte</code> <code>$lt</code> <code>$lte</code></td>
+<td>number, numeric string, ISO date</td>
+<td>ordered comparison; dates compare as time</td>
+</tr>
+<tr>
+<td><code>$in</code> <code>$nin</code></td>
+<td>array</td>
+<td>field (or any element of an array field) is in / not in the list</td>
+</tr>
+<tr>
+<td><code>$all</code></td>
+<td>array</td>
+<td>array field contains every element</td>
+</tr>
+<tr>
+<td><code>$exists</code></td>
+<td>boolean</td>
+<td>field present / absent</td>
+</tr>
+<tr>
+<td><code>$size</code></td>
+<td>integer</td>
+<td>array field has exactly this length</td>
+</tr>
+<tr>
+<td><code>$type</code></td>
+<td><code>string</code>|<code>number</code>|<code>boolean</code>|<code>array</code>|<code>object</code>|<code>null</code></td>
+<td>field type</td>
+</tr>
+<tr>
+<td><code>$regex</code> + <code>$options</code></td>
+<td>string, flags <code>imsu</code></td>
+<td>pattern matches (patterns over 200 chars are refused)</td>
+</tr>
+<tr>
+<td><code>$contains</code></td>
+<td>string</td>
+<td>case-insensitive substring, or exact element in an array</td>
+</tr>
+<tr>
+<td><code>$startsWith</code> <code>$endsWith</code></td>
+<td>string</td>
+<td>prefix / suffix</td>
+</tr>
+<tr>
+<td><code>$and</code> <code>$or</code> <code>$nor</code></td>
+<td>array of filters</td>
+<td>logical composition (non-empty)</td>
+</tr>
+<tr>
+<td><code>$not</code></td>
+<td>filter</td>
+<td>negation</td>
+</tr>
+</tbody></table></div>
+<p>Fields: <code>id</code>, <code>text</code>, <code>meta</code>, or any meta key. <code>meta.a.b</code> walks into nested
+objects; a bare <code>a.b</code> is treated as a meta path too.</p>
+<p>A malformed filter is a <code>400</code>, never &quot;ignore it and return everything&quot;.</p>
+<hr>
+<h2>Sort spec</h2>
+<pre><code class="language-json">&quot;sort&quot;: &quot;year:desc&quot;
+&quot;sort&quot;: [&quot;year:desc&quot;, &quot;score:asc&quot;]
+&quot;sort&quot;: [{ &quot;field&quot;: &quot;meta.year&quot;, &quot;order&quot;: &quot;desc&quot; }]
+</code></pre>
+<ul>
+<li>Up to 8 keys.</li>
+<li>Missing values sort <strong>last</strong> in both directions.</li>
+<li>Ties break on <code>id</code>, so pages are stable between requests.</li>
+<li>Numbers compare numerically, ISO date strings as time, everything else as text.</li>
+</ul>
+<hr>
+<h2>Library API</h2>
+<pre><code class="language-ts">import { VectorStore } from &#39;ragforge&#39;;
+
+const store = await VectorStore.open({ dir: &#39;data&#39;, workers: 0 });
+const res = await store.search({ vector, k: 10, filter: { lang: &#39;en&#39; } });
+</code></pre>
+<h3><code>VectorStore.open(opts)</code></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>option</th>
+<th>default</th>
+<th>meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>dir</code></td>
+<td>–</td>
+<td>data directory containing <code>manifest.json</code></td>
+</tr>
+<tr>
+<td><code>workers</code></td>
+<td>0</td>
+<td>shard segments across N threads (0 or 1 = single process)</td>
+</tr>
+<tr>
+<td><code>preload</code></td>
+<td>true</td>
+<td>load segments at open (false = lazy, single-process only)</td>
+</tr>
+</tbody></table></div>
+<h3>Methods</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>method</th>
+<th>returns</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>search(opts)</code></td>
+<td><code>SearchResponse</code></td>
+<td>same options as the HTTP body</td>
+</tr>
+<tr>
+<td><code>searchMany(list)</code></td>
+<td><code>SearchResponse[]</code></td>
+<td>parallel in worker mode, chunked otherwise</td>
+</tr>
+<tr>
+<td><code>count({filter})</code></td>
+<td><code>{count, timings}</code></td>
+<td>live rows only</td>
+</tr>
+<tr>
+<td><code>upsert(docs, vectors, opts)</code></td>
+<td><code>ManifestSegmentEntry</code></td>
+<td>serialised write, appends a segment</td>
+</tr>
+<tr>
+<td><code>update({ids?, filter?, meta?, text?, replaceMeta?})</code></td>
+<td><code>{updated, segments, timingsMs}</code></td>
+<td>payload only</td>
+</tr>
+<tr>
+<td><code>delete({ids?, filter?})</code></td>
+<td><code>{deleted, segments, timingsMs}</code></td>
+<td>tombstones</td>
+</tr>
+<tr>
+<td><code>peekSegment(id, offset, limit)</code></td>
+<td><code>{entry, docs}</code></td>
+<td>read-only preview</td>
+</tr>
+<tr>
+<td><code>lookup(ids)</code></td>
+<td><code>Hit[]</code></td>
+<td>direct id → doc jump, skips tombstones</td>
+</tr>
+<tr>
+<td><code>stats()</code></td>
+<td>object</td>
+<td>rows, live/deleted, bytes, workers, load time</td>
+</tr>
+<tr>
+<td><code>close()</code></td>
+<td>void</td>
+<td>terminates worker threads</td>
+</tr>
+</tbody></table></div>
+<h3>Functions</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>function</th>
+<th>module</th>
+<th>purpose</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>writeSegment(input)</code></td>
+<td><code>src/segment</code></td>
+<td>write one segment (docs + vectors + cells + codes)</td>
+</tr>
+<tr>
+<td><code>loadSegment(dir, entry)</code></td>
+<td><code>src/segment</code></td>
+<td>read one segment into RAM</td>
+</tr>
+<tr>
+<td><code>buildIvf(data, count, dim, nlist)</code></td>
+<td><code>src/segment</code></td>
+<td>k-means++ centroids + assignments</td>
+</tr>
+<tr>
+<td><code>readTombstones</code> / <code>writeTombstones</code></td>
+<td><code>src/segment</code></td>
+<td>the <code>.del</code> mask</td>
+</tr>
+<tr>
+<td><code>rewriteSegmentDocs(dir, entry, fn)</code></td>
+<td><code>src/segment</code></td>
+<td>atomic payload rewrite</td>
+</tr>
+<tr>
+<td><code>makeFilter(spec)</code> / <code>validateFilter(spec)</code></td>
+<td><code>src/filter</code></td>
+<td>compile / check a filter (compiled filters are cached)</td>
+</tr>
+<tr>
+<td><code>buildMetaIndex</code> / <code>indexCandidates</code> / <code>serializeIndex</code></td>
+<td><code>src/metaindex</code></td>
+<td>the payload index: build, plan a jump, persist</td>
+</tr>
+<tr>
+<td><code>parseSort(spec)</code> / <code>makeComparator(keys)</code></td>
+<td><code>src/sort</code></td>
+<td>sort spec → comparator</td>
+</tr>
+<tr>
+<td><code>dotOff</code> / <code>l2SqOff</code> / <code>intDotOff</code> / <code>hammingOff</code> / <code>packBits</code></td>
+<td><code>src/math</code></td>
+<td>the kernels</td>
+</tr>
+<tr>
+<td><code>TopK</code> / <code>minMax</code> / <code>mmrSelect</code></td>
+<td><code>src/math</code></td>
+<td>ranking helpers</td>
+</tr>
+<tr>
+<td><code>hashEmbed(text, dim)</code></td>
+<td><code>src/store</code></td>
+<td>deterministic bag-of-words stand-in embedder</td>
+</tr>
+</tbody></table></div>
+<h3>Worker mode</h3>
+<p><code>open({ workers: 2 })</code> gives each thread a disjoint shard. Memory stays flat
+(each vector lives in exactly one thread). The master keeps docs, cell ids and
+centroids for routing, and a rescore round-trip repairs quantised candidates on
+the owning thread.</p>
+<hr>
+<h2>Errors</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>status</th>
+<th>when</th>
+<th>body</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>400</td>
+<td>bad dims, non-finite vector, malformed filter/sort, missing fields, bad JSON</td>
+<td><code>{error, path?, requestId}</code></td>
+</tr>
+<tr>
+<td>401</td>
+<td>missing or unknown API key (when keys are configured)</td>
+<td><code>{error: &quot;unauthorized&quot;}</code></td>
+</tr>
+<tr>
+<td>403</td>
+<td>read-only key used on <code>/upsert</code>, <code>/update</code>, <code>/delete</code></td>
+<td><code>{error: &quot;this key is read-only&quot;}</code></td>
+</tr>
+<tr>
+<td>404</td>
+<td>unknown route or segment id</td>
+<td><code>{error}</code></td>
+</tr>
+<tr>
+<td>405</td>
+<td>wrong method for a route</td>
+<td><code>{error}</code></td>
+</tr>
+<tr>
+<td>429</td>
+<td>key exceeded its <code>rps</code></td>
+<td><code>{error, rps}</code>, plus <code>retry-after: 1</code></td>
+</tr>
+<tr>
+<td>500</td>
+<td>a bug — treat as a bug report, never as expected</td>
+<td><code>{error, requestId}</code></td>
+</tr>
+<tr>
+<td>503</td>
+<td>store not ready, or more than <code>maxInflight</code> requests</td>
+<td><code>{error}</code></td>
+</tr>
+</tbody></table></div>
+<p>With <code>--tenant-field &lt;field&gt;</code> every read and write must carry that field in its
+filter, and every upserted doc must have <code>meta.&lt;field&gt;</code>; otherwise <code>400</code>. That is
+deliberate: a forgotten tenant filter is a data leak, not a typo.</p>
+<p>Filter and sort errors carry <code>path</code> (<code>filter.year.$between</code>) so a client can
+point at the offending field.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/API.md">Edit docs/API.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

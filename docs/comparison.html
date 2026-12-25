@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Comparison: what this is, and what every parameter does · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="comparison">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Comparison: what this is, and what every parameter does</h1>
+<p>Two comparisons in one place:</p>
+<ul>
+<li><strong>Part A</strong> — this engine against the other vector databases, in plain terms.</li>
+<li><strong>Part B</strong> — every parameter against every other parameter, with the measured
+effect of changing it.</li>
+<li><strong>Part C</strong> — ready-made configurations (&quot;if you need X, use these numbers&quot;).</li>
+<li><strong>Part D</strong> — how a query actually flows, step by step, with what each step costs.</li>
+<li><strong>Part E</strong> — the glossary, so the tables read cleanly.</li>
+</ul>
+<p>All numbers are from <code>docs/BENCHMARKS.md</code>, measured on this 2-vCPU box at
+200 000 vectors × 128 dims unless the row says otherwise. Recall is always against
+a full float32 scan.</p>
+<hr>
+<h1>Part A — this engine vs the others</h1>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th></th>
+<th><strong>ragforge</strong></th>
+<th>Qdrant</th>
+<th>Weaviate</th>
+<th>pgvector</th>
+<th>Milvus</th>
+<th>Chroma</th>
+<th>Pinecone</th>
+<th>LanceDB</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>what it is</td>
+<td>one Node process + a folder of JSON</td>
+<td>Rust server, clusterable</td>
+<td>Go server, clusterable</td>
+<td>Postgres extension</td>
+<td>distributed cluster</td>
+<td>embedded / small server</td>
+<td>managed SaaS</td>
+<td>embedded columnar</td>
+</tr>
+<tr>
+<td>install</td>
+<td><code>npm i</code>, no native build</td>
+<td>binary / docker</td>
+<td>binary / docker</td>
+<td><code>CREATE EXTENSION</code></td>
+<td>cluster</td>
+<td><code>pip install</code></td>
+<td>none</td>
+<td><code>pip install</code></td>
+</tr>
+<tr>
+<td>can you read the data with <code>cat</code>?</td>
+<td><strong>yes, JSON</strong></td>
+<td>no</td>
+<td>no</td>
+<td>yes (SQL)</td>
+<td>no</td>
+<td>sqlite</td>
+<td>no</td>
+<td>no (Lance)</td>
+</tr>
+<tr>
+<td>index</td>
+<td>IVF cells per segment</td>
+<td>HNSW</td>
+<td>HNSW</td>
+<td>HNSW / IVFFlat</td>
+<td>IVF, HNSW, DiskANN</td>
+<td>HNSW</td>
+<td>proprietary</td>
+<td>IVF-PQ, HNSW</td>
+</tr>
+<tr>
+<td>compression</td>
+<td>int8 (4×), 1-bit (32×)</td>
+<td>scalar, binary, PQ</td>
+<td>PQ, BQ, SQ</td>
+<td>halfvec, bit</td>
+<td>PQ, SQ, BQ</td>
+<td>none</td>
+<td>proprietary</td>
+<td>PQ, SQ, BQ</td>
+</tr>
+<tr>
+<td>hybrid keyword + vector</td>
+<td><strong>built in (BM25)</strong></td>
+<td>via sparse vectors</td>
+<td>built in</td>
+<td>SQL <code>tsvector</code></td>
+<td>via sparse</td>
+<td>no</td>
+<td>sparse + dense</td>
+<td>full-text</td>
+</tr>
+<tr>
+<td>filter language</td>
+<td>JSON, versioned, validated</td>
+<td>JSON</td>
+<td>GraphQL <code>where</code></td>
+<td>SQL</td>
+<td>expr</td>
+<td>JSON</td>
+<td>JSON</td>
+<td>SQL</td>
+</tr>
+<tr>
+<td>sort by payload</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>limited</td>
+<td>no</td>
+<td>no</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>delete / update</td>
+<td>tombstones / payload</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>transactions</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td><strong>yes</strong></td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+</tr>
+<tr>
+<td>multi-node cluster</td>
+<td>no (shard by directory)</td>
+<td>yes</td>
+<td>yes</td>
+<td>Postgres scaling</td>
+<td><strong>yes</strong></td>
+<td>no</td>
+<td>managed</td>
+<td>no</td>
+</tr>
+<tr>
+<td>auth</td>
+<td>API keys + scopes</td>
+<td>key / RBAC</td>
+<td>key / OIDC</td>
+<td>Postgres roles</td>
+<td>RBAC</td>
+<td>token</td>
+<td>RBAC</td>
+<td>enterprise</td>
+</tr>
+<tr>
+<td>Prometheus metrics</td>
+<td>yes</td>
+<td>yes</td>
+<td>yes</td>
+<td>exporter</td>
+<td>yes</td>
+<td>partial</td>
+<td>integration</td>
+<td></td>
+</tr>
+<tr>
+<td>GPU</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td>no</td>
+<td><strong>yes</strong></td>
+<td>no</td>
+<td>n/a</td>
+<td>no</td>
+</tr>
+<tr>
+<td>ops surface</td>
+<td>1 process, 1 dir, 1 port</td>
+<td>server + cluster</td>
+<td>server + cluster</td>
+<td>your Postgres</td>
+<td>cluster</td>
+<td>1 process</td>
+<td>none</td>
+<td>1 process</td>
+</tr>
+</tbody></table></div>
+<p><strong>Pick ragforge when:</strong> you want a search box that deploys like a file, you want to
+debug it by reading the data, you have 10⁵–10⁸ vectors, and you do not need
+transactions or a cluster.</p>
+<p><strong>Pick something else when:</strong> you need multi-node replication with failover
+(Qdrant/Milvus), vectors inside your existing Postgres with joins and ACID
+(pgvector), GPU indexing at billions of vectors (Milvus), or a fully managed
+service with no servers (Pinecone).</p>
+<p>The honest one-liner: <strong>this wins on deployment and debuggability, and loses on
+scale-out, index sophistication and ecosystem.</strong></p>
+<hr>
+<h1>Part B — parameter against parameter</h1>
+<h3>B1. <code>topCells</code> — the main dial (how many cells of each segment to scan)</h3>
+<p>200 000 × 128, clustered data, float32:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>topCells</th>
+<th>rows scored</th>
+<th>% of corpus</th>
+<th>p50</th>
+<th>recall@10</th>
+<th>compared with topCells=2</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>2</strong></td>
+<td>6 436</td>
+<td>3.2 %</td>
+<td><strong>5.49 ms</strong></td>
+<td>98.0 %</td>
+<td>baseline</td>
+</tr>
+<tr>
+<td>4</td>
+<td>12 675</td>
+<td>6.3 %</td>
+<td>8.90 ms</td>
+<td>98.5 %</td>
+<td>+62 % time, +0.5 pts recall</td>
+</tr>
+<tr>
+<td>8</td>
+<td>25 014</td>
+<td>12.5 %</td>
+<td>13.51 ms</td>
+<td>99.7 %</td>
+<td>+146 % time, +1.7 pts</td>
+</tr>
+<tr>
+<td>16</td>
+<td>49 855</td>
+<td>24.9 %</td>
+<td>25.12 ms</td>
+<td>100 %</td>
+<td>+357 % time, +2.0 pts</td>
+</tr>
+<tr>
+<td>32</td>
+<td>99 959</td>
+<td>50.0 %</td>
+<td>49.03 ms</td>
+<td>100 %</td>
+<td>+793 % time, +2.0 pts</td>
+</tr>
+</tbody></table></div>
+<p>Read it as: <strong>doubling <code>topCells</code> roughly doubles the time and buys well under a
+point of recall past 4.</strong> The dial is linear in cost and logarithmic in benefit.</p>
+<h3>B2. <code>quantize</code> — how vectors are stored and scanned</h3>
+<p>Same data, same <code>topCells=2</code>, comparing the three storage forms (each measured on
+its own dataset, because a segment stores either int8 or 1-bit codes):</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>storage</th>
+<th>code bytes/vector</th>
+<th>total RAM/vector</th>
+<th>p50</th>
+<th>recall@10</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>float32</td>
+<td>512</td>
+<td>512 B</td>
+<td>5.49 ms</td>
+<td>98.0 %</td>
+</tr>
+<tr>
+<td>int8</td>
+<td>128</td>
+<td><strong>640 B</strong> (codes + the float32 copy kept for rescoring)</td>
+<td>7.57 ms</td>
+<td>98.0 %</td>
+</tr>
+<tr>
+<td>1-bit</td>
+<td>16</td>
+<td><strong>528 B</strong> (codes + the float32 copy)</td>
+<td>4.57 ms</td>
+<td>68.2 %</td>
+</tr>
+</tbody></table></div>
+<p>Read the third column carefully: quantisation shrinks the <strong>codes</strong> 4× or 32×,
+but the float32 copy stays in RAM so rescoring can repair the ranking. Total
+resident memory therefore goes from 512 B to 640 B per vector — <em>up</em> by 25 % — not
+down 4×. To actually get the 4× you delete the <code>.vec</code> file and accept approximate
+scores (the segment still loads and answers; <code>timings.rescored</code> becomes 0).</p>
+<p>With a deeper rescore the 1-bit row recovers: at <code>topCells=4</code>, <code>rescore=512</code> it
+reaches <strong>98.5 % at 9.80 ms</strong>. So:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>you care about</th>
+<th>choose</th>
+<th>why</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>latency</td>
+<td><strong>float32</strong></td>
+<td>fastest at equal recall on this box</td>
+</tr>
+<tr>
+<td>RAM (4× smaller)</td>
+<td><strong>int8</strong>, <code>rescore: 32</code></td>
+<td>same recall, ~30 % more time</td>
+</tr>
+<tr>
+<td>RAM (32× smaller)</td>
+<td><strong>1-bit</strong>, <code>rescore: 512+</code></td>
+<td>only on near-duplicate or high-dim data</td>
+</tr>
+<tr>
+<td>exact answers</td>
+<td><code>quantize: &#39;off&#39;</code>, <code>exact: true</code></td>
+<td>85.6 ms for 200k — the ground truth</td>
+</tr>
+</tbody></table></div>
+<p>Why int8 is not <em>faster</em> here, when Qdrant reports 4×: their kernel uses a CPU
+SIMD instruction on 8-bit integers. V8 has none, and <code>Int8Array</code> access is
+measurably slower per element than <code>Float32Array</code>. Same idea, different engine.</p>
+<h3>B3. <code>rescore</code> — how many candidates get repaired in float32</h3>
+<p>int8 at <code>topCells=4</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>rescore</th>
+<th>p50</th>
+<th>recall@10</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0 (off)</td>
+<td>9.80 ms</td>
+<td>94.2 %</td>
+</tr>
+<tr>
+<td><strong>32</strong> (default)</td>
+<td>9.74 ms</td>
+<td>98.5 %</td>
+</tr>
+<tr>
+<td>128</td>
+<td>11.83 ms</td>
+<td>98.5 %</td>
+</tr>
+<tr>
+<td>512</td>
+<td>17.03 ms</td>
+<td>98.5 %</td>
+</tr>
+</tbody></table></div>
+<p>1-bit at <code>topCells=4</code>:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>rescore</th>
+<th>p50</th>
+<th>recall@10</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>2.85 ms</td>
+<td>9.8 %</td>
+</tr>
+<tr>
+<td>32</td>
+<td>3.25 ms</td>
+<td>30.3 %</td>
+</tr>
+<tr>
+<td>128</td>
+<td>4.65 ms</td>
+<td>68.7 %</td>
+</tr>
+<tr>
+<td><strong>512</strong> (default)</td>
+<td>9.80 ms</td>
+<td>98.5 %</td>
+</tr>
+</tbody></table></div>
+<p>int8 is repaired by 32 candidates; 1-bit needs 512 at 128 dims. That is why the
+default follows the codes on disk. Rescoring deeper than needed is pure waste.</p>
+<h3>B3b. Payload index — jump instead of scan</h3>
+<p>Each segment carries an inverted index (<code>.idx</code>): field → value → row ids, plus
+doc id → row. A filter with an equality term jumps to those rows instead of
+evaluating the predicate on every routed row. 200 000 × 128, 40 queries per row:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>filter</th>
+<th>without index</th>
+<th>with index</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>{year: 2019, bucket: 2}</code> — 3.6 % of the corpus</td>
+<td>8.61 ms</td>
+<td><strong>5.34 ms</strong></td>
+<td>1.6×</td>
+</tr>
+<tr>
+<td><code>{lang: &quot;hi&quot;}</code> — 20 %</td>
+<td>11.41 ms</td>
+<td><strong>7.95 ms</strong></td>
+<td>1.4×</td>
+</tr>
+<tr>
+<td><code>{lang: &quot;en&quot;}</code> — 80 %</td>
+<td>16.44 ms</td>
+<td>16.08 ms</td>
+<td>jump skipped, no gain</td>
+</tr>
+<tr>
+<td><code>count {year: 2019, bucket: 2}</code></td>
+<td>33.25 ms</td>
+<td><strong>6.82 ms</strong></td>
+<td>4.9×</td>
+</tr>
+</tbody></table></div>
+<p>The jump is applied only when the posting list is a small enough share of the
+segment that the intersection costs less than the predicate it replaces, so a
+broad filter never gets slower. <code>timings.indexed</code> reports how many rows came from
+the index.</p>
+<p>What it can answer: <code>field: value</code>, <code>field: [a, b]</code>, <code>{$eq}</code>, <code>{$in}</code>, including
+inside <code>$and</code>. What it cannot: ranges, <code>$regex</code>, <code>$contains</code>, <code>$or</code>, <code>$nor</code>,
+<code>$not</code> — those still scan, correctly.</p>
+<h3>B4. Data shape — the parameter you do not control</h3>
+<p>Same code, same settings (<code>topCells=8</code>), four distributions, 50 000 × 128:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>shape</th>
+<th>float32</th>
+<th>int8 + rescore</th>
+<th>1-bit + rescore</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>clustered (topics)</td>
+<td>100 % @ 5.4 ms</td>
+<td>100 % @ 5.8 ms</td>
+<td>68 % @ 2.1 ms</td>
+</tr>
+<tr>
+<td>isotropic (random)</td>
+<td><strong>43.7 %</strong> @ 5.0 ms</td>
+<td>43.7 %</td>
+<td>21.7 %</td>
+</tr>
+<tr>
+<td>skewed (a few dims dominate)</td>
+<td>99 % @ 7.9 ms</td>
+<td>99 %</td>
+<td><strong>5 %</strong></td>
+</tr>
+<tr>
+<td>near-duplicate</td>
+<td>100 % @ 4.7 ms</td>
+<td>100 %</td>
+<td><strong>100 % @ 2.3 ms</strong></td>
+</tr>
+</tbody></table></div>
+<p>Two lessons: on isotropic data <strong>no code type helps</strong> — the router is the ceiling,
+so raise <code>topCells</code>; and 1-bit codes are excellent on near-duplicates and useless
+on skewed vectors.</p>
+<h3>B5. Feature against feature (what each operation costs)</h3>
+<p>200 000 × 128, k=10, baseline search = 13.34 ms:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operation</th>
+<th>p50</th>
+<th>vs baseline</th>
+<th>why</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>search k=1</td>
+<td>12.24 ms</td>
+<td>−8 %</td>
+<td>the scan dominates, not the heap</td>
+</tr>
+<tr>
+<td>search k=100</td>
+<td>12.98 ms</td>
+<td>−3 %</td>
+<td>same</td>
+</tr>
+<tr>
+<td>+ equality filter</td>
+<td>15.29 ms</td>
+<td>+15 %</td>
+<td>predicate per row</td>
+</tr>
+<tr>
+<td>+ range filter</td>
+<td>13.53 ms</td>
+<td>+1 %</td>
+<td>numeric compare is cheap</td>
+</tr>
+<tr>
+<td>+ logical <code>$and</code>/<code>$or</code></td>
+<td>20.50 ms</td>
+<td>+54 %</td>
+<td>several predicates per row</td>
+</tr>
+<tr>
+<td>+ <code>$regex</code> on text</td>
+<td>15.66 ms</td>
+<td>+18 %</td>
+<td>regex per row</td>
+</tr>
+<tr>
+<td>+ <strong>1 %-selective filter</strong></td>
+<td><strong>8.87 ms</strong></td>
+<td><strong>−33 %</strong></td>
+<td>failing rows are never scored</td>
+</tr>
+<tr>
+<td>+ <code>sort</code> by payload</td>
+<td>55.87 ms</td>
+<td><strong>+320 %</strong></td>
+<td>must see every routed row</td>
+</tr>
+<tr>
+<td>+ sort + filter</td>
+<td>51.71 ms</td>
+<td>+288 %</td>
+<td>the filter shrinks the sorted set</td>
+</tr>
+<tr>
+<td>+ hybrid (BM25 + vector)</td>
+<td>37.67 ms</td>
+<td>+183 %</td>
+<td>full BM25 pass per segment</td>
+</tr>
+<tr>
+<td>+ MMR</td>
+<td>11.87 ms</td>
+<td>−11 %</td>
+<td>reorders ~40 candidates, no extra scan</td>
+</tr>
+<tr>
+<td>+ <code>select</code> projection</td>
+<td>13.31 ms</td>
+<td>−0 %</td>
+<td>trims the response, not the work</td>
+</tr>
+<tr>
+<td>offset 0 (page 1)</td>
+<td>13.64 ms</td>
+<td>+2 %</td>
+<td></td>
+</tr>
+<tr>
+<td>offset 500</td>
+<td>24.11 ms</td>
+<td>+81 %</td>
+<td>deeper candidate pool</td>
+</tr>
+<tr>
+<td>count with filter</td>
+<td>34.78 ms</td>
+<td>n/a</td>
+<td>linear scan of payloads, no scoring</td>
+</tr>
+<tr>
+<td>exact full scan</td>
+<td>85.58 ms</td>
+<td>+541 %</td>
+<td>this is the ground-truth cost</td>
+</tr>
+</tbody></table></div>
+<p>Rules that fall out of the table: <strong>filter first</strong> (selective filters are
+free money), <strong>keep sort off hot paths</strong>, and <strong>hybrid is a keyword-recall tool,
+not a default</strong>.</p>
+<h3>B6. Execution mode</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>mode</th>
+<th>throughput (8 concurrent clients)</th>
+<th>memory</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 process</td>
+<td><strong>61 qps</strong></td>
+<td>vectors once</td>
+</tr>
+<tr>
+<td>2 worker threads</td>
+<td>43 qps</td>
+<td>vectors once (disjoint shards)</td>
+</tr>
+</tbody></table></div>
+<p>Worker threads lose on this box because two vCPUs are SMT siblings sharing one
+core. They exist for real multi-core machines; measure before enabling.</p>
+<h3>B7. Write and maintenance costs</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>operation</th>
+<th>throughput</th>
+<th>note</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>upsert (batches of 500)</td>
+<td>~4 400 docs/s</td>
+<td>dominated by segment build (k-means)</td>
+</tr>
+<tr>
+<td>delete (tombstones)</td>
+<td>~132 000 rows/s</td>
+<td>writes a small <code>.del</code> file, no rewrite</td>
+</tr>
+<tr>
+<td>cold load, 200k × 128</td>
+<td>2.3 s</td>
+<td>807 MB RSS</td>
+</tr>
+<tr>
+<td>compact (purge + merge)</td>
+<td>seconds per segment</td>
+<td>rewrites files; run off-peak</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h1>Part C — ready-made configurations</h1>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>your situation</th>
+<th>settings</th>
+<th>expected (200k × 128, this box)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>default RAG search</td>
+<td><code>quantize: &#39;off&#39;</code>, <code>topCells: 2</code>, <code>k: 10</code></td>
+<td>98 % recall, 5.5 ms</td>
+</tr>
+<tr>
+<td>RAM tight (4× smaller)</td>
+<td><code>quantize: &#39;int8&#39;</code>, <code>topCells: 2</code>, <code>rescore: 32</code></td>
+<td>98 % recall, 7.6 ms</td>
+</tr>
+<tr>
+<td>near-duplicate corpus, RAM critical</td>
+<td><code>quantize: &#39;binary&#39;</code>, <code>topCells: 4</code>, <code>rescore: 512</code></td>
+<td>98.5 % recall, 9.8 ms</td>
+</tr>
+<tr>
+<td>768–1536-dim embeddings</td>
+<td><code>quantize: &#39;binary&#39;</code>, <code>rescore: 512</code>, verify recall first</td>
+<td>binary improves with dimension</td>
+</tr>
+<tr>
+<td>keyword-heavy queries</td>
+<td><code>text</code> + <code>vector</code> + <code>hybrid: 0.5–0.7</code></td>
+<td>+183 % time, much better exact-term recall</td>
+</tr>
+<tr>
+<td>browsing / admin UI</td>
+<td><code>sort: &#39;year:desc&#39;</code> + <code>filter</code></td>
+<td>+288 % time; never on the hot path</td>
+</tr>
+<tr>
+<td>evaluation harness</td>
+<td><code>exact: true</code>, <code>quantize: &#39;off&#39;</code></td>
+<td>ground truth, 85.6 ms</td>
+</tr>
+<tr>
+<td>many queries per request</td>
+<td><code>POST /search/batch</code> (100 queries)</td>
+<td>12.8 ms per query, one round trip</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h1>Part D — how a query actually flows</h1>
+<pre><code>POST /search {vector, k, filter}
+  │
+  ├─ 1. validate + normalise          ~0.05 ms   reject NaN, wrong dims, zero vector
+  │
+  ├─ 2. route                          ~1.1 ms   score the query against every cell
+  │       16 segments × 64 centroids             centroid → keep the topCells cells
+  │       → 6 436 rows to score                  → the row list to scan
+  │
+  ├─ 3. scan                         4.9–23 ms  per row: skip tombstone → skip filter
+  │       float32 dot / int8 dot / Hamming       → score → push into a bounded heap
+  │                                              (4.9 ms at topCells=2, 23 ms at 8)
+  │
+  ├─ 4. rescore (quantised only)       ~0.2 ms   top 32 (int8) or 512 (1-bit)
+  │                                              candidates re-scored exactly
+  │
+  ├─ 5. fuse (optional)                ~24 ms    BM25 + vector, both min-max normalised
+  │
+  ├─ 6. rerank (optional)              ~0 ms     MMR over ~40 candidates
+  │
+  └─ 7. hydrate + project              ~0.1 ms   attach docs, apply `select`, offset, k
+</code></pre>
+<p>Those stage numbers are the <code>timings</code> object in every response, averaged over 40
+warm queries at 200 000 × 128 with 16 segments × 64 cells — so you can reproduce
+them on your own data by reading <code>timings</code> back:</p>
+<pre><code>float32, topCells=2   route 1.14  scan  4.88  merge 0.11  total  6.13 ms
+int8,    topCells=2   route 1.16  scan  4.99  rescore 0.20  total  6.39 ms
+float32, topCells=8   route 1.41  scan 23.08  merge 0.16  total 24.66 ms
+</code></pre>
+<p>What each step means for you:</p>
+<ul>
+<li><strong>Step 2 is why it is fast.</strong> 16 segments × 64 cells = 1 024 centroid dot
+products (<del>1.1 ms) replace scanning 200 000 rows (</del>86 ms). It is also a floor:
+no <code>topCells</code> setting makes the query faster than the routing cost, which is
+why tiny indexes (below ~256 rows per segment) skip routing entirely.</li>
+<li><strong>Step 3 is why <code>topCells</code> is the dial.</strong> Everything downstream operates on what
+this step produced.</li>
+<li><strong>Step 4 is why quantisation does not lose recall.</strong> The codes only <em>choose</em>
+candidates; the float32 copy decides the order.</li>
+<li><strong>Steps 5–6 are the expensive extras.</strong> They are off by default.</li>
+</ul>
+<hr>
+<h1>Part E — glossary</h1>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>term</th>
+<th>meaning here</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>segment</strong></td>
+<td>one immutable JSON file holding up to N docs + their vectors + its own cells. Written once; only <code>docs</code> and tombstones change.</td>
+</tr>
+<tr>
+<td><strong>manifest</strong></td>
+<td><code>manifest.json</code> — the router table: one row per segment with its centroids. Lets a query choose segments without opening them.</td>
+</tr>
+<tr>
+<td><strong>cell</strong></td>
+<td>a cluster of rows inside one segment, with its centroid. IVF = &quot;inverted file&quot;: cell → the rows in it.</td>
+</tr>
+<tr>
+<td><strong>centroid</strong></td>
+<td>the average direction of a cell. Routing = compare the query to centroids instead of to every vector.</td>
+</tr>
+<tr>
+<td><strong>topCells</strong></td>
+<td>how many cells per segment to actually scan. The speed/recall dial.</td>
+</tr>
+<tr>
+<td><strong>IVF</strong></td>
+<td>the index family: partition vectors into cells, probe only the nearest few.</td>
+</tr>
+<tr>
+<td><strong>rescore</strong></td>
+<td>re-scoring the best approximate candidates with the exact float32 vectors, so quantisation error never reaches the final ranking.</td>
+</tr>
+<tr>
+<td><strong>int8 codes</strong></td>
+<td>each vector component stored as one signed byte (4× smaller).</td>
+</tr>
+<tr>
+<td><strong>1-bit codes</strong></td>
+<td>each component stored as its sign bit (32× smaller); compared by Hamming distance.</td>
+</tr>
+<tr>
+<td><strong>tombstone</strong></td>
+<td>a deleted row&#39;s id in a <code>.del</code> file. Hides the row instantly; <code>compact</code> reclaims the space.</td>
+</tr>
+<tr>
+<td><strong>recall@k</strong></td>
+<td>of the true k nearest neighbours, how many the approximate search returned. 98 % recall@10 = it missed 2 of the 20 true neighbours across 2 queries.</td>
+</tr>
+<tr>
+<td><strong>p50 / p95</strong></td>
+<td>median and 95th-percentile latency. p50 is the typical query; p95 is the one your slowest users feel.</td>
+</tr>
+<tr>
+<td><strong>BM25</strong></td>
+<td>the classic keyword scoring function, used for the lexical half of hybrid search.</td>
+</tr>
+<tr>
+<td><strong>MMR</strong></td>
+<td>maximal marginal relevance — reorders results so they are not near-duplicates of each other.</td>
+</tr>
+</tbody></table></div>
+<hr>
+<h2>How to read any number in this repository</h2>
+<p><code>98 % recall@10 at 5.5 ms</code> means: over the test queries, 98 % of the true ten
+nearest neighbours came back, and the median query took 5.5 ms. <strong>A latency
+without its recall is meaningless</strong> — a search that returns nothing is
+infinitely fast. Every table in <code>docs/BENCHMARKS.md</code> prints both, and
+<code>bench/matrix.ts</code> refuses to report latency for an approximate run without
+computing the exact ground truth first.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/COMPARISON.md">Edit docs/COMPARISON.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>

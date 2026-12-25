@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Response to the review · RagForge</title>
+<meta name="description" content="Data lives in plain JSON files on disk; one Node process serves many concurrent queries on one port. Zero runtime dependencies — Node's own http, fs and worker_threads." />
+<link rel="stylesheet" href="site/site.css" />
+<script>try{var t=localStorage.getItem('docs-theme');document.documentElement.dataset.theme=(t==='light'||(!t&&matchMedia('(prefers-color-scheme: light)').matches))?'light':'dark';}catch(e){}</script>
+</head>
+<body data-page="audit">
+<header class="top">
+  <a class="brand" href="index.html"><span class="dot"></span>RagForge</a>
+  <span class="tagline">A segmented vector database for RAG, in TypeScript.</span>
+  <input id="q" type="search" placeholder="Filter pages…" aria-label="Filter pages" />
+  <a class="gh" href="https://github.com/chaudharyvivek1/RagForge" target="_blank" rel="noreferrer">GitHub ↗</a>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+<div class="layout">
+  <nav class="side" id="side"><div class="group" data-group="Home">
+  <p class="group-title">Home</p>
+  <ul><li><a href="docs-index.html" data-slug="docs-index">All pages</a></li><li><a href="index.html" data-slug="index">RagForge</a></li></ul>
+</div>
+<div class="group" data-group="docs">
+  <p class="group-title">Docs</p>
+  <ul><li><a href="api.html" data-slug="api">API reference</a></li><li><a href="audit.html" data-slug="audit">Response to the review</a></li><li><a href="benchmarks.html" data-slug="benchmarks">Benchmark results</a></li><li><a href="comparison.html" data-slug="comparison">Comparison: what this is, and what every parameter does</a></li><li><a href="durability.html" data-slug="durability">Durability and backups</a></li><li><a href="howto.html" data-slug="howto">How to use it</a></li><li><a href="implementation.html" data-slug="implementation">Implementation</a></li><li><a href="security.html" data-slug="security">Security</a></li><li><a href="testing.html" data-slug="testing">Testing</a></li><li><a href="tuning.html" data-slug="tuning">Tuning: which setting is optimal, and the numbers behind it</a></li></ul>
+</div></nav>
+  <main class="content">
+    <p class="crumbs"><a href="index.html">RagForge</a> / docs</p>
+<article class="md"><h1>Response to the review</h1>
+<p>A review of <code>docs/COMPARISON.md</code> rated the engine 8.0/10 and listed nine concerns,
+explicitly as &quot;audit requirements, not confirmed bugs — the comparison document
+does not provide enough implementation detail to verify them&quot;. This file answers
+each one against the actual source and tests: what was already true, what was a
+real gap, and what changed.</p>
+<p>Two of the nine were genuine gaps. One of those was the most serious item on the
+list (tenant isolation). Both are now implemented, tested and documented.</p>
+<h2>Where the review was right</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>concern</th>
+<th>priority given</th>
+<th>verdict</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>crash during segment/manifest writes</td>
+<td>critical</td>
+<td><strong>already implemented</strong> — atomic rename + unique temp + per-directory lock; covered by a <code>SIGKILL</code> test</td>
+</tr>
+<tr>
+<td>2</td>
+<td>concurrent writes</td>
+<td>critical</td>
+<td><strong>already implemented</strong> — one write queue per store; covered by 20-parallel-upsert and 5-parallel-delete tests</td>
+</tr>
+<tr>
+<td>3</td>
+<td>company data isolation</td>
+<td>critical</td>
+<td><strong>real gap → now fixed</strong> — <code>--tenant-field</code> makes an unscoped query a 400</td>
+</tr>
+<tr>
+<td>4</td>
+<td>memory usage (lazy load / mmap)</td>
+<td>high</td>
+<td><strong>still a gap</strong> — everything is resident; the trade is documented, not removed</td>
+</tr>
+<tr>
+<td>5</td>
+<td>incremental indexing</td>
+<td>high</td>
+<td><strong>partially there</strong> — upsert appends a segment; k-means per segment is the cost</td>
+</tr>
+<tr>
+<td>6</td>
+<td>backup / consistent snapshots</td>
+<td>high</td>
+<td><strong>was documented but untested → now <code>cli snapshot</code> + <code>cli verify</code></strong></td>
+</tr>
+<tr>
+<td>7</td>
+<td>search quality on real queries</td>
+<td>high</td>
+<td><strong>real gap → now <code>bench/eval.ts</code></strong> (recall@k, MRR, nDCG)</td>
+</tr>
+<tr>
+<td>8</td>
+<td>sorting cost</td>
+<td>medium</td>
+<td><strong>still a gap</strong> — 4× a normal search; precomputed keys already halved it</td>
+</tr>
+<tr>
+<td>9</td>
+<td>background compaction</td>
+<td>medium</td>
+<td><strong>still a gap</strong> — <code>compact</code> is a CLI run, not a scheduler</td>
+</tr>
+</tbody></table></div>
+<p>Plus two smaller corrections the review made that were fair:</p>
+<ul>
+<li><strong>&quot;int8 keeps float32 copies, so it is not a full 4× memory reduction.&quot;</strong> Correct,
+and the comparison table was ambiguous. It now says 4× on the <em>codes</em>, and
+states total resident memory (1.25× float32) explicitly.</li>
+<li><strong>&quot;807 MB RSS for 200k × 128 is worth attention.&quot;</strong> Correct. The breakdown:
+0.2 GB of vectors, 0.05 GB of codes, the rest is one JS object per document plus
+JSON parsing. Documented in <code>docs/TUNING.md</code> §7.</li>
+</ul>
+<h2>The one thing the review could not see: metadata indexing</h2>
+<p>Its concern list is about reliability and scale, not about <em>how a filter finds
+rows</em>. That is where the engine was weakest, and it is now fixed.</p>
+<p>Before: a filter was evaluated row by row over every row the vector router
+touched. That is why the comparison showed filters costing +15 % to +54 %.</p>
+<p>Now each segment carries a payload index (<code>.idx</code> sidecar): field → value → row
+ids, plus doc id → row. A query with an equality term jumps straight to the
+matching rows and intersects them with the cells the vector router picked:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>filter</th>
+<th>without index</th>
+<th>with index</th>
+<th></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>{year: 2019, bucket: 2}</code> (3.6 % selective)</td>
+<td>8.61 ms</td>
+<td><strong>5.34 ms</strong></td>
+<td>1.6×</td>
+</tr>
+<tr>
+<td><code>{lang: &quot;hi&quot;}</code> (20 %)</td>
+<td>11.41 ms</td>
+<td><strong>7.95 ms</strong></td>
+<td>1.4×</td>
+</tr>
+<tr>
+<td><code>{lang: &quot;en&quot;}</code> (80 %)</td>
+<td>16.44 ms</td>
+<td>16.08 ms</td>
+<td>jump skipped on purpose</td>
+</tr>
+<tr>
+<td><code>count {year: 2019, bucket: 2}</code></td>
+<td>33.25 ms</td>
+<td><strong>6.82 ms</strong></td>
+<td>4.9×</td>
+</tr>
+</tbody></table></div>
+<p>Measured at 200 000 × 128 with 16 segments, 40 queries per row. The jump is
+skipped when the posting list is most of the segment, because building the
+intersection would cost more than the predicate it replaces — that estimate is
+in <code>src/scan.ts</code>.</p>
+<p>Two bugs were found while building it, both caught by the new tests:</p>
+<ol>
+<li><strong>The intersection silently dropped rows.</strong> Cell row lists are a concatenation
+of per-cell id lists, so they are not globally sorted, and a merge
+intersection on unsorted input returns a wrong subset (123 rows instead of
+676). Fixed by intersecting with a membership set instead of a merge.</li>
+<li><strong>The first segment could not be created over HTTP.</strong> <code>/upsert</code> used
+<code>store.manifest.dim</code> and never read <code>body.dim</code>, so an empty store answered
+<code>expected 0 floats</code>. Fixed; the test asserts the 201.</li>
+</ol>
+<h2>Tenant isolation, concretely</h2>
+<p>The review called this critical for an HR/payroll RAG. &quot;Remember to filter by
+tenant&quot; is not a control; a forgotten filter returns every company&#39;s documents.</p>
+<pre><code class="language-bash">node dist/src/server.js --dir data --tenant-field tenant
+</code></pre>
+<p>With that flag:</p>
+<ul>
+<li><code>POST /search</code>, <code>/count</code>, <code>/update</code>, <code>/delete</code> return <strong>400</strong> unless the filter
+contains the tenant field.</li>
+<li><code>POST /search/batch</code> checks every query in the batch, not just the first.</li>
+<li><code>POST /upsert</code> returns <strong>400</strong> if any doc lacks <code>meta.tenant</code>.</li>
+<li><code>POST /lookup</code> returns only docs whose tenant matches the request&#39;s <code>tenant</code>.</li>
+</ul>
+<p>Test: <code>tenant isolation is enforced, not just documented</code> in
+<code>test/production.ts</code> — it asserts the 400s, the scoped 200s, and that one
+tenant&#39;s search never returns the other&#39;s document.</p>
+<p>This is defence against mistakes, not a replacement for per-document ACLs: for
+&quot;this employee may read this document&quot;, store an ACL list in the payload and
+filter on it (<code>{&quot;acl&quot;: {&quot;$in&quot;: [userId, &quot;everyone&quot;]}}</code>), which the payload index
+answers directly.</p>
+<h2>Evaluation on real queries</h2>
+<p><code>bench/eval.ts</code> reads a JSONL of real questions with the documents that should
+come back and reports the three RAG metrics:</p>
+<pre><code class="language-bash">node dist/bench/eval.js --dir data --queries eval.jsonl --k 10 --sweep 2,4,8
+</code></pre>
+<pre><code>  config                       recall@10    MRR    nDCG@10
+  default (int8 + rescore)       100.0%  1.000  100.0%
+  float32 exact path             100.0%  1.000  100.0%
+  topCells=2                     100.0%  1.000  100.0%
+</code></pre>
+<p>and it prints the weakest queries with what they actually returned, which is the
+part that tells you whether the problem is the index or the embedding model.</p>
+<p>The fixture above is a self-consistency check (each query is a stored document&#39;s
+own vector). Real numbers need real questions — that is the point of the tool.</p>
+<h2>Where I disagree with the review</h2>
+<ul>
+<li><strong>&quot;Production readiness 6.5/10, reliability evidence 5/10.&quot;</strong> The rating is fair
+<em>for a document</em>, and the review says so. The code has had crash, concurrency,
+fuzz and soak tests since v1.1 — 78 checks now. The missing evidence was in the
+comparison file, not in the engine. <code>docs/TESTING.md</code> closes that gap.</li>
+<li><strong>&quot;Chunking, embedding generation, ingestion, cross-encoder reranking: not
+established.&quot;</strong> Correct, and intentional — those belong to the application, not
+to a vector store. What a database owes you is storage, retrieval, filtering and
+a stable API. <code>docs/HOWTO.md</code> shows the ingestion path with a real embedding
+model; reranking is two lines around the response.</li>
+<li><strong>&quot;Memory: lazy loading or mmap.&quot;</strong> A fair ask, and the honest answer is that it
+is a different storage engine (mmap + no per-doc JS objects). The cheap half of
+it is already here: 1-bit codes, and you can delete the float32 copy to halve
+RAM at the cost of exact rescoring.</li>
+</ul>
+<h2>Still open, in priority order</h2>
+<ol>
+<li><strong>Lazy / mmap segment loading</strong> — the only way to serve a corpus larger than
+RAM. Biggest remaining item.</li>
+<li><strong>Background compaction</strong> — a timer in the server, not just the CLI.</li>
+<li><strong>Sort without collecting every row</strong> — a bounded heap by sort key instead of
+sorting the whole routed set (55.9 ms → maybe 15 ms).</li>
+<li><strong>Incremental cell assignment</strong> — appending to an existing segment&#39;s cells
+instead of rebuilding a whole segment per upsert.</li>
+<li><strong>Replication</strong> — out of scope for one process; the answer is &quot;one directory
+per shard, a router in front&quot;, which is a deployment, not a feature.</li>
+</ol>
+<h2>How to check any claim here</h2>
+<pre><code class="language-bash">npm run build
+npm test             # 42 feature checks
+npm run test:prod    # 36 adversarial checks (includes the index + tenant tests)
+node dist/src/cli.js verify --dir data          # integrity: files, counts, indexes
+node dist/src/cli.js snapshot --dir data --out snap
+node dist/bench/eval.js --dir data --queries eval.jsonl
+</code></pre>
+<p><code>cli verify</code> is new: it checks that every file the manifest promises exists, that
+each segment&#39;s doc count matches the manifest, that sidecar sizes are exactly
+<code>rows × dim × bytes</code>, that every payload-index posting points at a real row, and
+that the id index has one entry per doc.</p>
+<hr>
+<h1>Second review</h1>
+<p>A follow-up review of the README, AUDIT and COMPARISON raised five issues. Three
+were right and are now fixed; one is a documentation error that is now corrected
+with measurements; one is a measurement the box cannot produce, and the failure
+itself is the answer.</p>
+<h2>Critical 1 — &quot;the tenant comes from the client, so a client can change it&quot; (fixed)</h2>
+<p>Correct, and the most serious item. Requiring a tenant filter only stops the
+<em>forgotten</em> filter; it does nothing against a caller who writes
+<code>{&quot;filter&quot;:{&quot;tenant&quot;:&quot;COMPANY_B&quot;}}</code>.</p>
+<p>The tenant is now bound to the API key:</p>
+<pre><code class="language-bash">RAGFORGE_KEYS=&#39;{&quot;sk_acme&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;tenant&quot;:&quot;acme&quot;},
+              &quot;sk_globex&quot;:{&quot;scope&quot;:&quot;rw&quot;,&quot;tenant&quot;:&quot;globex&quot;}}&#39; \
+  node dist/src/server.js --dir data --tenant-field tenant
+</code></pre>
+<ul>
+<li>The server <strong>injects</strong> the key&#39;s tenant into every filter: search, batch,
+count, update, delete. The client never names it.</li>
+<li>A request that names a <em>different</em> tenant gets <strong>403</strong>, not a silent rewrite —
+silent rewriting hides bugs; a 403 surfaces them.</li>
+<li><code>/lookup</code> returns only docs of the key&#39;s tenant, whatever <code>tenant</code> the body says.</li>
+<li><code>/upsert</code> stamps the key&#39;s tenant onto every doc, and a doc claiming another
+tenant is refused with 403.</li>
+<li>A key with no tenant bound still has to supply the filter itself, and the
+server prints a warning at startup naming that key.</li>
+</ul>
+<p>Test: <code>a client cannot widen its tenant by editing the filter</code> — it upserts as
+acme, then tries to search, count and look up as globex and asserts 403 / empty.</p>
+<p>Residual risk, stated plainly: this is authorisation by key, not per-document
+ACLs. For &quot;this employee may read this document&quot;, store the ACL in the payload and
+filter on it (<code>{&quot;acl&quot;:{&quot;$in&quot;:[userId,&quot;everyone&quot;]}}</code>) — the payload index answers
+that directly. A user-supplied tenant is still trusted when the key has none bound
+(that is the documented &quot;trusted backend&quot; mode).</p>
+<h2>Critical 2 — &quot;a plain directory copy is not consistent&quot; (fixed)</h2>
+<p>Correct: <code>update</code> rewrites a segment&#39;s JSON, deletes write <code>.del</code>, and indexes are
+separate sidecars, so a copy that overlaps a write can mix two moments.</p>
+<p><code>cli snapshot</code> now:</p>
+<ol>
+<li>reads the manifest, copies only the files it references,</li>
+<li><strong>re-reads the manifest</strong> — if <code>updatedAt</code> moved, a write landed during the copy
+and it retries (default 3 attempts),</li>
+<li>verifies the copy: every segment&#39;s doc count matches, every <code>.vec</code> is exactly
+<code>rows × dim × 4</code> bytes, every <code>.idx</code> referenced was copied.</li>
+</ol>
+<p>It prints whether the copy was stable on the first attempt or needed a retry, and
+exits non-zero if it could not get a stable one. <code>cli verify</code> then checks the
+snapshot independently.</p>
+<h2>High 3 — &quot;the 1M memory estimate is data size, not RSS&quot; (corrected, measured)</h2>
+<p>Correct, the README&#39;s table conflated the two. Measured RSS, fresh process:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>corpus</th>
+<th>vectors</th>
+<th>int8 codes</th>
+<th>measured RSS</th>
+<th>p50</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>400 000 × 128</td>
+<td>0.20 GB</td>
+<td>0.05 GB</td>
+<td><strong>0.8 GB</strong></td>
+<td>23.7 ms</td>
+</tr>
+<tr>
+<td>100 000 × 768</td>
+<td>0.31 GB</td>
+<td>0.08 GB</td>
+<td><strong>1.2 GB</strong></td>
+<td>24.0 ms</td>
+</tr>
+</tbody></table></div>
+<p>RSS is roughly <strong>4× the raw vector bytes</strong>, not 1.25×: one JS object per document
+plus JSON parsing dominates. So 1M × 128 extrapolates to ~2 GB of resident memory,
+exactly the review&#39;s estimate — an 8 GB machine is the right starting point.</p>
+<p>I then tried to measure 1M directly rather than extrapolate. <strong>Both attempts
+OOM-killed a 2 GB sandbox</strong>: 1M × 128 (512 MB of vectors) and 1M × 64 (256 MB).
+The second one matters, because 1M × 64 is only 256 MB of vectors and still did
+not fit — confirming that the per-document overhead, not the vectors, is the wall.
+The honest status is therefore: <strong>1M is not certified on this hardware</strong>, and the
+fix is lazy/mmap loading, which is the top item in &quot;still open&quot;.</p>
+<h2>High 4 — &quot;is the lock in-process or cross-process?&quot; (clarified and implemented)</h2>
+<p>It was <strong>in-process only</strong> (a promise chain). The README&#39;s &quot;one writer per
+directory&quot; was a rule, not a check.</p>
+<p>Now there is a real cross-process lock: <code>data/.writer.lock</code> with <code>{pid, host, ts}</code>.
+A second writer — another process <em>or</em> another store in the same process — is
+refused with a clear message. A lock from a dead pid, another host, or older than
+120 s is taken over. Readers never take it, so inspection tools keep working.</p>
+<p>Limits, stated: it is advisory (a process that ignores it can still write) and it
+is not distributed — on shared storage across hosts, two hosts can both believe
+they hold it. One writer per directory remains the rule.</p>
+<p>Test: <code>a second writer is refused by the lock</code> — in-process, via a spawned child
+process, and after release.</p>
+<h2>High 5 — &quot;default deployment security&quot; (fixed)</h2>
+<ul>
+<li><code>--require-auth</code> (or <code>RAGFORGE_REQUIRE_AUTH=1</code>) refuses to start without keys.</li>
+<li>CORS: <code>*</code> is now only the <em>development</em> default. With keys configured and no
+explicit <code>--cors</code>, no cross-origin header is sent at all.</li>
+<li>The server prints a startup warning when auth is off, and names any key that has
+no tenant bound while <code>--tenant-field</code> is active.</li>
+<li>Rate limits remain per key.</li>
+</ul>
+<p>TLS is still terminated at the proxy, and that is a deliberate choice, not an
+oversight: a Node process holding certificates is one more place for a key to leak.</p>
+<h2>What I did not do</h2>
+<ul>
+<li><strong>mmap / lazy loading</strong> — the only way to serve more than RAM, and a different
+storage engine. Still the top item.</li>
+<li><strong>A 1M-vector certification</strong> — two attempts OOM-killed the box; the number I can
+defend is 400 000 × 128 at 0.8 GB and 100 000 × 768 at 1.2 GB.</li>
+<li><strong>Real-query RAG evaluation</strong> — the harness exists (<code>bench/eval.ts</code>), but only you
+can supply real questions with expected documents. The self-consistency fixture
+in the docs proves the harness works, not that retrieval is good.</li>
+</ul>
+<h2>Score-keeping</h2>
+<p>The review&#39;s ratings are its own; what changed here is that three of its five
+items are now code with tests, one is a corrected measurement, and one is an open
+limitation with a measured failure behind it. <code>npm run test:prod</code> is 40 checks now
+(82 with <code>npm test</code>).</p>
+<hr>
+<h1>Third review: the 100M-vector plan</h1>
+<p>A third review set the target at <strong>100 million+ vectors</strong> and listed the changes
+that implies. This section answers it the way the others were answered: what is
+done, what is feasible here, what is arithmetic rather than opinion.</p>
+<h2>How much of that plan exists</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>plan item</th>
+<th>priority given</th>
+<th>status in this code</th>
+<th>evidence</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Hierarchical routing (do not score every segment&#39;s centroids)</td>
+<td>critical</td>
+<td><strong>not implemented</strong></td>
+<td><code>plan()</code> scores every segment&#39;s best centroid: 1 024 dots at 16 segments. At 10 000 segments that is 640 000 dots, ~0.3 s per query before any vector work. A two-level index is the fix and it is feasible; it is not in this version.</td>
+</tr>
+<tr>
+<td>Disk-resident search (mmap / paged reads)</td>
+<td>critical</td>
+<td><strong>not implemented</strong></td>
+<td>every vector is resident. Node has no <code>mmap</code> without native code; the feasible pure-JS path is an LRU of loaded segments plus row-range reads from the <code>.vec</code> file.</td>
+</tr>
+<tr>
+<td>Product quantisation (PQ/OPQ)</td>
+<td>critical</td>
+<td><strong>not implemented</strong></td>
+<td>int8 and 1-bit exist and are measured (<code>docs/TUNING.md</code>). PQ is a real build; nothing here pretends otherwise.</td>
+</tr>
+<tr>
+<td>Incremental indexing</td>
+<td>high</td>
+<td><strong>partially</strong></td>
+<td><code>upsert</code> appends a whole segment (no full rebuild), <code>compact</code> merges. Appending into an existing segment&#39;s cells is not implemented.</td>
+</tr>
+<tr>
+<td>Distributed retrieval (shard routing, replica selection)</td>
+<td>high</td>
+<td><strong>not implemented</strong></td>
+<td>sharding is &quot;one directory per shard, a router in front&quot; — a deployment pattern, not code in this repo.</td>
+</tr>
+<tr>
+<td>Recall evaluation on real queries</td>
+<td>high</td>
+<td><strong>harness only</strong></td>
+<td><code>bench/eval.ts</code> reports recall@k / MRR / nDCG; it needs your questions and expected documents.</td>
+</tr>
+<tr>
+<td>1M benchmark</td>
+<td>mandatory</td>
+<td><strong>failed on this box</strong></td>
+<td>attempted twice; the process was OOM-killed both times (1M × 128 and 1M × 64). 400k × 128 = 0.8 GB RSS, 100k × 768 = 1.2 GB.</td>
+</tr>
+<tr>
+<td>10M / 50M / 100M benchmarks</td>
+<td>mandatory</td>
+<td><strong>not attempted</strong></td>
+<td>10M × 128 is ~5 GB of vectors and, at the measured ~4× RSS ratio, ~20 GB resident. It needs a 32 GB machine before the number would mean anything.</td>
+</tr>
+<tr>
+<td>Failure tests (crash, restart, replica loss)</td>
+<td>mandatory</td>
+<td><strong>partly done</strong></td>
+<td>SIGKILL mid-write, restart, corrupt-segment quarantine, restore round-trip. Replica loss is N/A: there are no replicas.</td>
+</tr>
+<tr>
+<td>Security tests (cross-tenant)</td>
+<td>mandatory</td>
+<td><strong>done</strong></td>
+<td>tenant bound to the key; cross-tenant search/count/lookup/upsert attempts all tested.</td>
+</tr>
+<tr>
+<td>Soak 24–72 h</td>
+<td>mandatory</td>
+<td><strong>not done</strong></td>
+<td>the soak is 3 000 mixed operations (~20 s). A 24 h run is a scheduling decision, not a code change.</td>
+</tr>
+</tbody></table></div>
+<h2>What I added instead, and why</h2>
+<p>The review&#39;s critical items are scale work that cannot be validated on a 2 GB box.
+Two things could be, and both were real gaps rather than scale features:</p>
+<h3>Durability (was: atomic but not durable)</h3>
+<p><code>writeFile</code> + <code>rename</code> is atomic, not durable: a power cut could leave a correctly
+named, <strong>zero-length</strong> file. Every write now goes through <code>fsync → rename → fsync(dir)</code> (<code>src/fsutil.ts</code>). Measured cost: <strong>~2 300 docs/s with fsync vs
+~7 500 without</strong> — 3× on writes, which is the price of the guarantee. <code>--no-fsync</code>
+exists for bulk loads you can re-run.</p>
+<p>Recovery is automatic for temp files and stale locks; <code>cli repair</code> handles a
+corrupt segment by quarantining it (nothing deleted) and rebuilding the manifest
+from survivors.</p>
+<h3>Backups (was: a documented <code>tar</code>, untested)</h3>
+<p><code>--backup-dir</code>, <code>--backup-interval-min</code>, <code>--backup-keep</code> take a consistent
+snapshot on a timer and prune old ones. <code>snapshotTo</code> re-reads the manifest after
+copying and retries if a write landed mid-copy, then verifies counts and sidecar
+sizes. <code>cli restore</code> verifies the snapshot before touching the target and refuses
+a non-empty target without <code>--force</code>. The test asserts the restored directory has
+identical rows, live/deleted counts and search results — including a tombstone.</p>
+<h3>Deeper security</h3>
+<ul>
+<li>Keys can be stored <strong>hashed</strong> (<code>sha256:&lt;hex&gt;</code>), compared in constant time, so a
+leaked config or log cannot be replayed.</li>
+<li>An <strong>audit log</strong> (<code>--audit-log</code>) records upsert/update/delete, refused scopes and
+failed auth with tenant and request id — never the token.</li>
+<li><code>--require-auth</code> refuses to start without keys; CORS stops being a wildcard once
+keys are configured.</li>
+</ul>
+<h2>Is 100M feasible on this design? Honest answer</h2>
+<p><strong>Not in one process, and not with this memory model.</strong> The arithmetic:</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>corpus</th>
+<th>vector data (float32 + int8)</th>
+<th>resident memory at the measured ~4×</th>
+<th>one box?</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1M × 128</td>
+<td>0.6 GB</td>
+<td>~2 GB</td>
+<td>8 GB machine</td>
+</tr>
+<tr>
+<td>10M × 128</td>
+<td>6 GB</td>
+<td>~20 GB</td>
+<td>32 GB machine</td>
+</tr>
+<tr>
+<td>100M × 128</td>
+<td>60 GB</td>
+<td>~200 GB</td>
+<td>not one box</td>
+</tr>
+</tbody></table></div>
+<p>The measured 4× is the per-document JS object plus JSON parsing, not the vectors —
+which is exactly why 1M × 64 (only 256 MB of vectors) still OOM-killed a 2 GB box.</p>
+<p>What <em>is</em> feasible without a rewrite:</p>
+<ol>
+<li><strong>This engine as the per-shard component.</strong> 1M–10M per shard, one directory per
+shard, a router in front that fans out and merges. That is the review&#39;s own
+proposed architecture, minus the coordinator code.</li>
+<li><strong>Lazy/LRU segment loading</strong>, which turns &quot;must fit in RAM&quot; into &quot;the hot set
+must fit in RAM&quot;. The highest-value next change.</li>
+<li><strong>A two-level routing index</strong> so the coordinator does not score every shard&#39;s
+centroids.</li>
+</ol>
+<p>What is not feasible here, and should be said plainly: a 100M-vector benchmark, PQ
+tuning at that scale, and anything involving replicas — none of that can be
+produced or verified on this hardware, and a number invented for it would be worse
+than no number.</p>
+<h2>Score-keeping after this round</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>area</th>
+<th>before this round</th>
+<th>now</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>durability (power loss)</td>
+<td>atomic only</td>
+<td>fsync + directory fsync + temp sweep + repair</td>
+</tr>
+<tr>
+<td>backup</td>
+<td><code>tar</code> in the README</td>
+<td>timed snapshots, retention, verified restore</td>
+</tr>
+<tr>
+<td>key handling</td>
+<td>plaintext keys in config</td>
+<td>hashed keys, constant-time compare, audit log</td>
+</tr>
+<tr>
+<td>cross-tenant</td>
+<td>filter-based (bypassable)</td>
+<td>bound to the key, 403 on mismatch</td>
+</tr>
+<tr>
+<td>1M vectors</td>
+<td>extrapolated</td>
+<td>attempted and OOM-killed — the extrapolation is confirmed</td>
+</tr>
+</tbody></table></div>
+<p>Tests: <strong>90</strong> (42 feature + 48 adversarial), all passing from a clean extract.</p>
+</article>
+    <footer class="foot">
+      <a href="https://github.com/chaudharyvivek1/RagForge/blob/main/docs/AUDIT.md">Edit docs/AUDIT.md on GitHub</a>
+      <span>·</span>
+      <a href="https://github.com/chaudharyvivek1/RagForge/tree/main/docs">All docs in the repository</a>
+    </footer>
+  </main>
+</div>
+<script src="site/site.js" defer></script>
+</body>
+</html>
