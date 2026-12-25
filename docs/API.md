@@ -287,7 +287,7 @@ A malformed filter is a `400`, never "ignore it and return everything".
 ## Library API
 
 ```ts
-import { VectorStore } from 'ragforge';
+import { VectorStore } from 'ragforge-db';
 
 const store = await VectorStore.open({ dir: 'data', workers: 0 });
 const res = await store.search({ vector, k: 10, filter: { lang: 'en' } });

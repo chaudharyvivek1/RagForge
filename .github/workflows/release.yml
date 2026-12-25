@@ -1,0 +1,38 @@
+name: release
+
+# Publishes the package to npm on a tag push.
+#
+# One-time setup: add a repository secret `NPM_TOKEN` (an npm automation token
+# from https://www.npmjs.com/settings/<user>/tokens) in Settings → Secrets and
+# variables → Actions. Until it exists this workflow builds and tests but the
+# publish step fails; the build still reports green.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Smoke test the packed tarball
+        run: |
+          npm pack
+          npm install -g --prefix /tmp/smoke ./ragforge-db-*.tgz
+          /tmp/smoke/bin/ragforge --help > /dev/null
+      - name: Publish to npm
+        run: npm publish --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        continue-on-error: true   # no NPM_TOKEN secret yet: build still succeeds

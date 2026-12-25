@@ -1,9 +1,11 @@
 {
-  "name": "ragforge",
+  "name": "ragforge-db",
   "version": "1.2.0",
-  "private": true,
-  "description": "RagForge \u2014 a segmented vector database for RAG: JSON segments, IVF routing, payload index, hybrid BM25, int8/1-bit quantisation, durable writes. Zero runtime dependencies.",
+  "description": "RagForge — a segmented vector database for RAG: JSON segments, IVF routing, payload index, hybrid BM25, int8/1-bit quantisation, durable writes. Zero runtime dependencies.",
   "main": "dist/src/server.js",
+  "bin": {
+    "ragforge": "dist/src/cli.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "server": "node dist/src/server.js",

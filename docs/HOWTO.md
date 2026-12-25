@@ -56,7 +56,7 @@ faster incremental upserts, large ones give cheaper routing.
 ### From Node
 
 ```ts
-import { VectorStore } from 'ragforge';
+import { VectorStore } from 'ragforge-db';
 
 const store = await VectorStore.open({ dir: 'data' });
 const docs = rows.map((r) => ({ id: r.id, text: r.text, meta: { lang: r.lang } }));

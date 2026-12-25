@@ -47,6 +47,13 @@ which files to open for a query, and math on top of what comes back.**
 | [docs/BENCHMARKS.md](docs/BENCHMARKS.md) | generated tables: 4 data shapes, topCells × quantisation grid, rescore depth, per-feature cost |
 | [docs/TESTING.md](docs/TESTING.md) | all 71 checks documented one by one, with what a failure would mean |
 
+## Install
+
+```bash
+npm install ragforge-db      # the library and the `ragforge` CLI
+npx ragforge --help
+```
+
 ## Quick start
 
 ```bash
