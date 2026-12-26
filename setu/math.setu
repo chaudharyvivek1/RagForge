@@ -271,14 +271,14 @@ fn normalize_at(data: list[float], off: int, dim: int) -> unit {
 
 fn normalize_vec(v: list[float]) -> list[float] {
   let out = to_float32(v)
-  normalize_at(out, 0, out.length)
+  normalize_at(out, 0, out.len())
   return out
 }
 
 fn to_float32(v: list[float]) -> list[float] {
   let mut out: list[float] = []
   let mut i = 0
-  while i < v.length {
+  while i < v.len() {
     out.push(v[i])
     i += 1
   }
@@ -400,7 +400,7 @@ fn topk_results(h: TopK) -> list[TopKEntry] {
     i += 1
   }
   i = 1
-  while i < out.length {
+  while i < out.len() {
     let cur = out[i]
     let mut j = i - 1
     while j >= 0 and out[j].score < cur.score {
@@ -422,7 +422,7 @@ fn min_max(scores: list[float]) -> list[float] {
   let mut lo = 1.0e308
   let mut hi = -1.0e308
   let mut i = 0
-  while i < scores.length {
+  while i < scores.len() {
     if scores[i] < lo {
       lo = scores[i]
     }
@@ -434,7 +434,7 @@ fn min_max(scores: list[float]) -> list[float] {
   let span = hi - lo
   let mut out: list[float] = []
   i = 0
-  while i < scores.length {
+  while i < scores.len() {
     if span > 1.0e-12 {
       out.push((scores[i] - lo) / span)
     } else {
@@ -455,7 +455,7 @@ struct MMRCandidate {
  * and not near-duplicates of each other. `lambda` 1 = pure relevance.
  */
 fn mmr_select(cands: list[MMRCandidate], k: int, lambda: float) -> list[int] {
-  let n = cands.length
+  let n = cands.len()
   let mut chosen: list[int] = []
   let mut taken: list[int] = []
   let mut max_sim: list[float] = []
@@ -469,7 +469,7 @@ fn mmr_select(cands: list[MMRCandidate], k: int, lambda: float) -> list[int] {
   if n < limit {
     limit = n
   }
-  while chosen.length < limit {
+  while chosen.len() < limit {
     let mut best = -1
     let mut best_val = -1.0e308
     i = 0
@@ -492,7 +492,7 @@ fn mmr_select(cands: list[MMRCandidate], k: int, lambda: float) -> list[int] {
     i = 0
     while i < n {
       if taken[i] == 0 {
-        let sim = dot_off(cands[i].vector, 0, bv, 0, bv.length)
+        let sim = dot_off(cands[i].vector, 0, bv, 0, bv.len())
         if sim > max_sim[i] {
           max_sim[i] = sim
         }
@@ -565,7 +565,7 @@ struct Quantized {
 fn quantize_int8(v: list[float]) -> Quantized {
   let mut max_abs = 0.0
   let mut i = 0
-  while i < v.length {
+  while i < v.len() {
     let a = abs_f(v[i])
     if a > max_abs {
       max_abs = a
@@ -579,7 +579,7 @@ fn quantize_int8(v: list[float]) -> Quantized {
   let inv = 1.0 / scale
   let mut codes: list[int] = []
   i = 0
-  while i < v.length {
+  while i < v.len() {
     let mut c = round_f(v[i] * inv)
     if c > 127.0 {
       c = 127.0
@@ -676,7 +676,7 @@ print(topk_size(heap))
 print(topk_worst(heap))
 let res = topk_results(heap)
 let mut ri = 0
-while ri < res.length {
+while ri < res.len() {
   print(res[ri].id)
   print(res[ri].score)
   ri += 1

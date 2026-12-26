@@ -14,6 +14,7 @@ import { gaussian, mulberry32 } from '../src/math';
 import { defaultNlist, writeSegment } from '../src/segment';
 import { VectorStore, emptyManifest, writeManifest } from '../src/store';
 import { createServer } from '../src/server';
+import { compareKey, compareValues, keyValues, parseSort } from '../src/sort';
 import type { Manifest } from '../src/types';
 
 let passed = 0;
@@ -510,6 +511,17 @@ async function main(): Promise<void> {
     if (firstMissing >= 0) {
       assert.ok(descSeq.slice(firstMissing).every((v) => v === undefined), 'missing values are not contiguous at the end');
     }
+  });
+
+  await check('compareKey and compareValues agree on a date string against a number', async () => {
+    const keys = parseSort('year:asc');
+    const dated = { id: 'dated', meta: { year: '2020-01-01' } };
+    const numbered = { id: 'numbered', meta: { year: 1700000000000 } };
+    assert.strictEqual(
+      compareKey(dated, numbered, keys[0]),
+      compareValues(keyValues(dated, keys), keyValues(numbered, keys), keys),
+      'compareKey and compareValues disagree on a date string vs a numeric timestamp',
+    );
   });
 
   await check('offset paginates without overlap or gaps', async () => {

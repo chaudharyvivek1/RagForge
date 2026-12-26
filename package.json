@@ -21,7 +21,8 @@
     "bench:features": "node dist/bench/matrix.js --phase features --rows 200000 --dim 128",
     "bench:shapes": "node dist/bench/matrix.js --phase shapes --rows 50000 --dim 128",
     "bench:report": "node dist/bench/matrix.js --report",
-    "eval": "node dist/bench/eval.js --dir data --queries eval.jsonl"
+    "eval": "node dist/bench/eval.js --dir data --queries eval.jsonl",
+    "bench:setu": "node setu/tools/bench.mjs"
   },
   "engines": {
     "node": ">=18"

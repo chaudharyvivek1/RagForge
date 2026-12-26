@@ -263,3 +263,38 @@ metaindex.ts ───────┤
 corpus.ts (→ math) ─┘
 segment.ts::rowVector ──> scan.ts
 ```
+
+---
+
+## Progress log
+
+### 2026-12-26 — phase 0–2 done, compiler fixes landed
+
+| Phase | Status | Notes |
+|---|---|---|
+| 0 — branch, skeleton, harness | done | branch `setu/convert-core`; `setu/tools/diff.mjs`, `setu/tools/bench.mjs` |
+| 1 — `types.setu` | not started | blocked on F6 (dynamic `meta`) |
+| 2 — `math.setu` | **done** | 17 exports ported; 39/39 values match (diff.mjs) |
+| 3 — `corpus.setu` | not started | needs string helpers + a map for `meta` |
+| 4 — `lexical.setu` | not started | needs `Map`, regex, string methods |
+| 5 — `filter.setu` | not started | needs `Map`, dynamic value type |
+| 6 — `sort.setu` | not started | depends on phase 5 |
+| 7 — `metaindex.setu` | not started | needs `Map`, JSON |
+| 8 — `scan.setu` | not started | depends on phases 4–7 |
+
+Compiler findings fixed on the setu-forge branch `fix/setu-port-findings` (commit `3de2935`):
+
+* **F16** — struct constructors type-check (`Point(1, 2)` was E4018 everywhere).
+* **F3 (`.len()` half)** — `.len()` on a list / string type-checks and lowers to the runtime
+  shim's `len` helper; the port now uses `.len()` instead of `.length`.
+
+`setuc check setu/math.setu`: 31 → 13 analysis diagnostics (11 × E4019 `.push`, 1 × E4016 +
+1 × E4003 int→float). The rest of `FINDINGS.md` is open.
+
+Benchmark (`BENCH.md`): arithmetic loops 3–12× slower than the TS original (`list[float]` vs
+`Float32Array`), `TopK` 0.41×, bitwise-heavy paths 100–35 000× slower because the bitwise
+helpers are arithmetic loops (F1). Geometric mean 29.66×.
+
+Also on this branch (RagForge code): `src/sort.ts` — `compareKey` now coerces ISO date
+strings the same way `compareValues` does, so the two comparators agree on a date string
+against a numeric timestamp; a smoke check covers it.

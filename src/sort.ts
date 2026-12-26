@@ -102,9 +102,10 @@ export function compareValues(av: unknown[], bv: unknown[], keys: SortKey[]): nu
   return 0;
 }
 
-/** -1 / 0 / 1 for one key. */
+/** -1 / 0 / 1 for one key. `coerce` runs here too, so this comparator and `compareValues` (the
+ *  path a sorted search takes) rank an ISO date string against a number the same way. */
 export function compareKey(a: DocRecord, b: DocRecord, key: SortKey): number {
-  return compareOne(keyValue(a, key.field), keyValue(b, key.field), key);
+  return compareOne(coerce(keyValue(a, key.field)), coerce(keyValue(b, key.field)), key);
 }
 
 function compareOne(va: unknown, vb: unknown, key: SortKey): number {

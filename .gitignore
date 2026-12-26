@@ -9,3 +9,4 @@ quarantine/
 .env
 *.log
 .DS_Store
+setu/.build/

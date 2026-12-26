@@ -7,6 +7,17 @@ and stays the reference: every ported function must print the same numbers as it
 Branch: `setu/convert-core`. Nothing in `src/` changes, so `npm run build` / `npm test` keep
 working exactly as before.
 
+## What is here
+
+| File | What it is |
+|---|---|
+| `math.setu` | the Setu port of `src/math.ts` (303 lines, 17 exports) — the whole module |
+| `tools/diff.mjs` | differential check: the same inputs through the TS original and the Setu port, compared |
+| `tools/bench.mjs` | benchmark: the same workloads on both, ms and ratio |
+| `FINDINGS.md` | the 19 compiler findings the port hit, each with its diagnostic code and its status |
+| `BENCH.md` | the benchmark result table and what it means |
+| `PLAN.md` | the full conversion plan (scope, phases, compiler work, verification) |
+
 ## Status
 
 | File | Ported from | Status |
@@ -23,9 +34,25 @@ working exactly as before.
 The compiler gaps the port hit are recorded in [`FINDINGS.md`](FINDINGS.md) — 19 findings,
 each with the diagnostic code that proves it.
 
+### Compiler fixes that came out of the port
+
+On the setu-forge branch `fix/setu-port-findings` (commit `3de2935`):
+
+* **F16 — struct constructors type-check.** `Point(1, 2)` was `E4018 Cannot call a
+  non-function` everywhere; the type checker now types a struct name in callee position as the
+  constructor (fields in declaration order → E4005 / E4004 on a mismatch).
+* **F3 — `.len()` on a list or a string.** Was `E4019` in the checker and a `TypeError` at run
+  time. Now `fn() -> int` in the checker and lowered to the runtime shim's `len` helper by the
+  JS backend. The port uses `.len()` (11 sites).
+
+`setuc check setu/math.setu` went from 31 analysis diagnostics to 13 (11 × E4019 for `.push`,
+1 × E4016 + 1 × E4003 for the one int→float division in `mulberry32`). Analysis diagnostics do
+not block `build` / `run`.
+
 ## Build and run
 
-You need a built setu-forge checkout (Node ≥ 20):
+You need a built setu-forge checkout (Node ≥ 20), with the `fix/setu-port-findings` branch
+checked out for the `.len()` / struct-constructor fixes:
 
 ```bash
 # once, in your setu-forge checkout
@@ -37,10 +64,6 @@ node dist/src/cli.js check <path>/RagForge/setu/math.setu
 # run it: prints the demo vectors
 node dist/src/cli.js run <path>/RagForge/setu/math.setu
 ```
-
-`setuc check` reports 31 analysis diagnostics for `math.setu` (E4019 `.length`/`.push`,
-E4018 struct constructors, E4016/E4003 one int→float division). They are analysis-only —
-the compiler still emits and runs the program. See `FINDINGS.md`.
 
 ## Differential check
 
@@ -55,6 +78,18 @@ node setu/tools/diff.mjs --setuc <path>/setu-forge/dist/src/cli.js
 
 Without `--setuc` it uses `$SETUC_CLI`, then `setuc` on PATH, then a sibling checkout
 `../setu-forge/dist/src/cli.js`.
+
+## Benchmark
+
+```bash
+npm run bench:setu                              # or: node setu/tools/bench.mjs --setuc <cli.js>
+```
+
+Best of 3 runs, Node v20.20.2 — the full table is in [`BENCH.md`](BENCH.md). Summary: the
+arithmetic loops are 3–12× slower than the TS original (`list[float]` is a JS array,
+`Float32Array` is not), the `TopK` heap is 0.41× (faster), and the bitwise-heavy paths are
+100–35 000× slower because the bitwise helpers are arithmetic loops (F1). The geometric mean
+ratio is 29.66×. That is the quantitative case for fixing F1 and F2.
 
 ## How the port is written
 
@@ -74,5 +109,4 @@ Without `--setuc` it uses `$SETUC_CLI`, then `setuc` on PATH, then a sibling che
 
 ## Plan
 
-The full conversion plan (scope, phases, compiler work, verification) is
-`RagForge-Setu-Conversion-Plan.md`, delivered alongside this branch.
+The full conversion plan (scope, phases, compiler work, verification) is `PLAN.md`.
