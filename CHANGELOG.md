@@ -3,6 +3,11 @@
 Versions before 1.2 were the same engine under an earlier name; the entries are
 kept because the behaviour changes are what matter.
 
+## 1.2.1 — documentation site
+
+Documentation site in `docs/`: every markdown page rendered to HTML and published
+with GitHub Pages (`node docs/site/build.mjs`).
+
 ## 1.2.0 — durability, backups, tenant-bound keys
 
 Security
