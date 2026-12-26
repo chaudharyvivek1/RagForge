@@ -298,3 +298,16 @@ helpers are arithmetic loops (F1). Geometric mean 29.66×.
 Also on this branch (RagForge code): `src/sort.ts` — `compareKey` now coerces ISO date
 strings the same way `compareValues` does, so the two comparators agree on a date string
 against a numeric timestamp; a smoke check covers it.
+
+### 2026-12-26 (later) — F1 and F2 fixed; benchmark 29.66× → 2.33×
+
+* **F1 fixed**: bitwise operators `& | ^ << >> >>>` (lexer, parser precedence, type checker,
+  JS emitter). The port dropped `band`, `bor`, `bxor`, `shr`, `pow2i`, `idiv`; `imul_u` is
+  three shifts and a mask; `popcount32`, `pack_bits`, `hamming_off` use the operators.
+* **F2 fixed**: std.math prelude `abs, min, max, floor, ceil, round, sqrt, ln, cos, sin`
+  lowered to `Math.*`. `sqrt_f`/`ln_f`/`cos_f`/`floor_f`/`round_f` are wrappers now.
+  (`round` is `Math.round` — the old helper rounded negative halves away from zero.)
+* Benchmark: geometric mean 29.66× → 3.50× (bitwise only) → **2.33×** (bitwise + std.math);
+  `mulberry32` 35 726× → ~1–4×, `gaussian` 6 813× → 0.61×, `quantize_int8` 9.26× → 1.86×.
+  Remaining: 2–5× on the arithmetic loops = `list[float]` vs `Float32Array` (F11).
+* Differential check still 39/39; `setuc check setu/math.setu` still 13 analysis diagnostics.

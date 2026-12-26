@@ -183,4 +183,5 @@ for (const w of workloads) {
 console.log('-'.repeat(70));
 console.log(pad('geometric mean ratio over the workloads', 40) + padL(Math.exp(logSum / workloads.length).toFixed(2) + 'x', 29));
 console.log('\nNote: the Setu port runs on plain JS arrays; the TS original uses Float32Array.');
-console.log('The arithmetic helpers (bitwise ops, sqrt, log, cos) are Setu functions, not JS builtins.');
+console.log('Bitwise operators and the std.math prelude (sqrt, ln, cos, floor, round, abs, min, max)');
+console.log('are native in setuc now, so the port uses them directly.');

@@ -18,195 +18,45 @@ module math
 // numeric prelude — workarounds for missing language features
 // ---------------------------------------------------------------------------
 
-// G2: no Math.sqrt — Newton's method, 60 iterations, converges to f64 precision.
+// G2 is fixed: the std.math prelude (abs, min, max, floor, ceil, round, sqrt, ln, cos,
+// sin) is in the compiler's prelude now, and the JS backend lowers each to Math.*.
+// The helpers keep their names so the ported code below is unchanged.
+
 fn sqrt_f(x: float) -> float {
-  if x <= 0.0 {
-    return 0.0
-  }
-  let mut g = x
-  let mut i = 0
-  while i < 60 {
-    g = 0.5 * (g + x / g)
-    i += 1
-  }
-  return g
+  return sqrt(x)
 }
 
-// G2: no Math.abs
 fn abs_f(x: float) -> float {
-  if x < 0.0 {
-    return -x
-  }
-  return x
+  return abs(x)
 }
 
-// G2: no Math.floor — subtract 1 until the next integer would pass x.
 fn floor_f(x: float) -> float {
-  let mut n = 0.0
-  if x >= 0.0 {
-    while n + 1.0 <= x {
-      n = n + 1.0
-    }
-    return n
-  }
-  while n > x {
-    n = n - 1.0
-  }
-  return n
+  return floor(x)
 }
 
-// G2: no Math.round — round half up, like JS Math.round.
+// Math.round, exactly like the TS original — including the negative-half case
+// (Math.round(-2.5) is -2; the old arithmetic helper gave -3).
 fn round_f(x: float) -> float {
-  if x >= 0.0 {
-    return floor_f(x + 0.5)
-  }
-  return -floor_f(-x + 0.5)
+  return round(x)
 }
 
-// G2: no Math.log — range reduction to [1,2) then the atanh series.
 fn ln_f(x: float) -> float {
-  let mut y = x
-  let mut k = 0.0
-  while y >= 2.0 {
-    y = y / 2.0
-    k = k + 1.0
-  }
-  while y < 1.0 {
-    y = y * 2.0
-    k = k - 1.0
-  }
-  let z = (y - 1.0) / (y + 1.0)
-  let z2 = z * z
-  let mut term = z
-  let mut sum = 0.0
-  let mut n = 1.0
-  while n < 60.0 {
-    sum = sum + term / n
-    term = term * z2
-    n = n + 2.0
-  }
-  return 2.0 * sum + k * 0.6931471805599453
+  return ln(x)
 }
 
-// G2: no Math.cos — reduce to [-pi, pi], then the Taylor series.
 fn cos_f(x: float) -> float {
-  let mut t = x
-  while t > 3.141592653589793 {
-    t = t - 6.283185307179586
-  }
-  while t < -3.141592653589793 {
-    t = t + 6.283185307179586
-  }
-  let t2 = t * t
-  let mut term = 1.0
-  let mut sum = 1.0
-  let mut k = 1.0
-  while k < 24.0 {
-    term = -term * t2 / ((2.0 * k - 1.0) * (2.0 * k))
-    sum = sum + term
-    k = k + 1.0
-  }
-  return sum
+  return cos(x)
 }
 
-// G11: no range literal / range() — integer power of two by loop.
-fn pow2i(n: int) -> int {
-  let mut p = 1
-  let mut i = 0
-  while i < n {
-    p = p * 2
-    i += 1
-  }
-  return p
-}
+// G1 is fixed: bitwise operators are native in setuc now (& | ^ << >> >>>).
+// The arithmetic bit helpers this port used are replaced by the operators.
 
-// G1: no integer division operator (a / b is float in Setu) — restoring
-// binary long division on non-negative ints.
-fn idiv(a: int, b: int) -> int {
-  if a < b {
-    return 0
-  }
-  let mut r = a
-  let mut q = 0
-  let mut k = 0
-  while b * pow2i(k + 1) <= r {
-    k += 1
-  }
-  while k >= 0 {
-    let d = b * pow2i(k)
-    if r >= d {
-      r = r - d
-      q = q + pow2i(k)
-    }
-    k -= 1
-  }
-  return q
-}
-
-// G1: no bitwise & — bit-by-bit on non-negative ints.
-fn band(a: int, b: int) -> int {
-  let mut x = a
-  let mut y = b
-  let mut r = 0
-  let mut p = 1
-  while x > 0 and y > 0 {
-    if x % 2 == 1 and y % 2 == 1 {
-      r = r + p
-    }
-    x = idiv(x, 2)
-    y = idiv(y, 2)
-    p = p * 2
-  }
-  return r
-}
-
-// G1: no bitwise |.
-fn bor(a: int, b: int) -> int {
-  let mut x = a
-  let mut y = b
-  let mut r = 0
-  let mut p = 1
-  while x > 0 or y > 0 {
-    if x % 2 == 1 or y % 2 == 1 {
-      r = r + p
-    }
-    x = idiv(x, 2)
-    y = idiv(y, 2)
-    p = p * 2
-  }
-  return r
-}
-
-// G1: no bitwise ^.
-fn bxor(a: int, b: int) -> int {
-  let mut x = a
-  let mut y = b
-  let mut r = 0
-  let mut p = 1
-  while x > 0 or y > 0 {
-    if x % 2 != y % 2 {
-      r = r + p
-    }
-    x = idiv(x, 2)
-    y = idiv(y, 2)
-    p = p * 2
-  }
-  return r
-}
-
-// G1: no >>> — logical shift right on a non-negative int.
-fn shr(a: int, n: int) -> int {
-  return idiv(a, pow2i(n))
-}
-
-// G1: no Math.imul — 32-bit multiply modulo 2^32, split at 16 bits so the
-// product stays exact in a double.
+// 32-bit unsigned multiply (Math.imul): split at 16 bits so the product stays
+// exact in a double, then >>> 0 keeps the result unsigned.
 fn imul_u(a: int, b: int) -> int {
-  let alo = a % 65536
-  let ahi = idiv(a, 65536)
-  let low = (alo * b) % 4294967296
-  let high = ((ahi * b) % 65536) * 65536
-  return (low + high) % 4294967296
+  let alo = a & 65535
+  let ahi = a >>> 16
+  return ((alo * b) + (((ahi * b) & 65535) << 16)) >>> 0
 }
 
 // ---------------------------------------------------------------------------
@@ -358,7 +208,7 @@ fn topk_push(h: TopK, score: float, id: int) -> unit {
     h.sc[i] = score
     h.ids[i] = id
     while i > 0 {
-      let p = idiv(i - 1, 2)
+      let p = (i - 1) >> 1
       if h.sc[p] <= h.sc[i] {
         break
       }
@@ -513,13 +363,14 @@ fn mmr_select(cands: list[MMRCandidate], k: int, lambda: float) -> list[int] {
  * value is an integer below 2^32 and Setu's float is a JS number.
  */
 fn mulberry32(seed: int) -> fn() -> float {
-  let mut a = seed % 4294967296
+  let mut a = seed >>> 0
   let next = fn() {
-    a = (a + 1831565813) % 4294967296
+    a = (a + 1831565813) >>> 0
     let mut t = a
-    t = imul_u(bxor(t, shr(t, 15)), bor(t, 1))
-    t = bxor(t, (t + imul_u(bxor(t, shr(t, 7)), bor(t, 61))) % 4294967296)
-    return bxor(t, shr(t, 14)) / 4294967296.0
+    t = imul_u(t ^ (t >>> 15), t | 1)
+    t = t ^ ((t + imul_u(t ^ (t >>> 7), t | 61)) >>> 0)
+    let u = (t ^ (t >>> 14)) >>> 0
+    return u / 4294967296.0
   }
   return next
 }
@@ -596,23 +447,18 @@ fn quantize_int8(v: list[float]) -> Quantized {
 
 /** Population count of a 32-bit pattern. Works for negative ints (all bits set). */
 fn popcount32(x: int) -> int {
-  let mut n = x
-  if n < 0 {
-    n = n + 4294967296
-  }
+  let mut n = x >>> 0
   let mut c = 0
   while n > 0 {
-    if n % 2 == 1 {
-      c += 1
-    }
-    n = idiv(n, 2)
+    c = c + (n & 1)
+    n = n >>> 1
   }
   return c
 }
 
 /** int32 words needed to pack `dim` bits */
 fn words_for(dim: int) -> int {
-  return idiv(dim + 31, 32)
+  return (dim + 31) >>> 5
 }
 
 /** Pack a vector into sign bits: 1 where the value is >= 0. */
@@ -627,9 +473,7 @@ fn pack_bits(v: list[float], dim: int) -> list[int] {
   let mut d = 0
   while d < dim {
     if v[d] >= 0.0 {
-      let w = idiv(d, 32)
-      let b = d % 32
-      bits[w] = bits[w] + pow2i(b)
+      bits[d >>> 5] = bits[d >>> 5] | (1 << (d & 31))
     }
     d += 1
   }
@@ -641,7 +485,7 @@ fn hamming_off(a: list[int], ao: int, b: list[int], n4: int) -> int {
   let mut s = 0
   let mut i = 0
   while i < n4 {
-    s = s + popcount32(bxor(a[ao + i], b[i]))
+    s = s + popcount32(a[ao + i] ^ b[i])
     i += 1
   }
   return s

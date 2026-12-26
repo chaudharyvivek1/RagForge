@@ -36,8 +36,12 @@ each with the diagnostic code that proves it.
 
 ### Compiler fixes that came out of the port
 
-On the setu-forge branch `fix/setu-port-findings` (commit `3de2935`):
+On the setu-forge branch `fix/setu-port-findings` (commits `3de2935` and the follow-up):
 
+* **F1 — bitwise operators.** `& | ^ << >> >>>` are now lexed, parsed (C precedence), typed
+  (`int` operands → `int`) and emitted by the JS backend.
+* **F2 — std.math prelude.** `abs, min, max, floor, ceil, round, sqrt, ln, cos, sin` are
+  prelude functions lowered to `Math.*` (`ln` → `Math.log`).
 * **F16 — struct constructors type-check.** `Point(1, 2)` was `E4018 Cannot call a
   non-function` everywhere; the type checker now types a struct name in callee position as the
   constructor (fields in declaration order → E4005 / E4004 on a mismatch).
@@ -45,9 +49,11 @@ On the setu-forge branch `fix/setu-port-findings` (commit `3de2935`):
   time. Now `fn() -> int` in the checker and lowered to the runtime shim's `len` helper by the
   JS backend. The port uses `.len()` (11 sites).
 
-`setuc check setu/math.setu` went from 31 analysis diagnostics to 13 (11 × E4019 for `.push`,
-1 × E4016 + 1 × E4003 for the one int→float division in `mulberry32`). Analysis diagnostics do
-not block `build` / `run`.
+With F1 + F2 the port's numeric prelude is gone: the bit helpers and the series functions
+(`sqrt_f`, `ln_f`, `cos_f`, `floor_f`, `round_f`) are wrappers over the native operators and
+builtins. `setuc check setu/math.setu` went from 31 analysis diagnostics to 13 (11 × E4019 for
+`.push`, 1 × E4016 + 1 × E4003 for the one int→float division in `mulberry32`). Analysis
+diagnostics do not block `build` / `run`.
 
 ## Build and run
 
@@ -85,11 +91,12 @@ Without `--setuc` it uses `$SETUC_CLI`, then `setuc` on PATH, then a sibling che
 npm run bench:setu                              # or: node setu/tools/bench.mjs --setuc <cli.js>
 ```
 
-Best of 3 runs, Node v20.20.2 — the full table is in [`BENCH.md`](BENCH.md). Summary: the
-arithmetic loops are 3–12× slower than the TS original (`list[float]` is a JS array,
-`Float32Array` is not), the `TopK` heap is 0.41× (faster), and the bitwise-heavy paths are
-100–35 000× slower because the bitwise helpers are arithmetic loops (F1). The geometric mean
-ratio is 29.66×. That is the quantitative case for fixing F1 and F2.
+Best of 3 runs, Node v20.20.2 — the full table is in [`BENCH.md`](BENCH.md). After the
+F1 + F2 compiler fixes the geometric mean ratio is **2.33×** (was 29.66×): `mulberry32` went
+from 35 726× to ~1–4×, `gaussian` from 6 813× to 0.61× (faster than the TS original),
+`pack_bits` 4.92× → 1.30×, `quantize_int8` 9.26× → 1.86×. What remains is the
+`list[float]` (JS array) vs `Float32Array` difference on the arithmetic loops (2–5×) — F11,
+a language/representation choice.
 
 ## How the port is written
 
@@ -100,10 +107,10 @@ ratio is 29.66×. That is the quantitative case for fixing F1 and F2.
   harness compares with a 1e-6 relative tolerance.
 * The TS `TopK` class becomes `struct TopK` + `topk_new` / `topk_push` / `topk_size` /
   `topk_worst` / `topk_results` — Setu's JS backend does not emit `impl` methods (E8901).
-* Setu has no standard library yet, so the numeric helpers the original takes from `Math.*`
-  and the JS bitwise operators live in the "numeric prelude" at the top of `math.setu`
-  (`sqrt_f`, `floor_f`, `round_f`, `abs_f`, `ln_f`, `cos_f`, `band`, `bor`, `bxor`, `shr`,
-  `imul_u`, `pow2i`, `idiv`). They are ordinary Setu functions, not compiler builtins.
+* The numeric helpers the original takes from `Math.*` and the JS bitwise operators are now
+  native: the port calls `sqrt`, `ln`, `cos`, `floor`, `round`, `abs` and uses `& | ^ << >>`
+  directly. `sqrt_f` / `ln_f` / `cos_f` / `floor_f` / `round_f` remain as one-line wrappers so
+  the ported code reads the same as the TS original; `imul_u` is three shifts and a mask.
 * The demo block at the bottom of `math.setu` prints the deterministic vectors the
   differential harness compares. It is the port's test.
 

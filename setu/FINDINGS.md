@@ -6,17 +6,26 @@ type-check) on `main`. Reproduce with the probe line shown.
 
 ## Status after the compiler fixes
 
-Two of these were fixed on the setu-forge branch `fix/setu-port-findings` (commit `3de2935`):
+Four of these were fixed on the setu-forge branch `fix/setu-port-findings`
+(commits `3de2935` and the follow-up `feat(compiler): bitwise operators + std.math prelude`):
 
 | Id | What changed | Where |
 |---|---|---|
+| **F1** | **Bitwise operators** `& \| ^ << >> >>>` are lexed, parsed (C precedence: shift > relational > equality > `&` > `^` > `\|`), typed (`int` operands → `int`) and emitted as the JS operators | `src/frontend/token.ts`, `src/frontend/lexer.ts` (`THREE_CHAR_OPERATORS` for `>>>`), `src/frontend/parser.ts` (`BINARY_LEVELS`), `src/typecheck/check.ts` (`BITWISE_OPS`), `src/backend/js/emit.ts` (`BINARY_OPS`, `PREC.shift/bit_and/bit_xor/bit_or`) |
+| **F2** | **std.math prelude**: `abs, min, max, floor, ceil, round, sqrt, ln, cos, sin` are prelude functions typed `float -> float` (min/max two args) and lowered to `Math.*` (`ln` → `Math.log`) | `src/frontend/name-resolution.ts` (`PRELUDE_ITEMS`), `src/typecheck/env.ts` (`builtinFns`), `src/backend/js/emit.ts` (`MATH_BUILTINS`) |
 | **F3** (`.len()` half) | `.len()` on a `list` / `string` now type-checks (`fn() -> int`) and the JS backend lowers it to the runtime shim's new `len` helper (reads `.length`; still calls a struct's own `len` method if it has one) | `src/typecheck/check.ts` (`memberType`), `src/backend/js/emit.ts` (`call`), `src/backend/js/runtime.ts` (`len`) |
 | **F16** | A struct name in callee position (`Point(1, 2)`) is now typed as the struct's constructor: fields in declaration order are the parameters (E4005 count, E4004 type) instead of E4018 "cannot call a non-function" | `src/typecheck/check.ts` (`callType` → `structCtorType`) |
 
+Effect on the port: `band`, `bor`, `bxor`, `shr`, `pow2i`, `idiv` are gone from `math.setu`,
+`imul_u` is three shifts and a mask, `sqrt_f`/`ln_f`/`cos_f`/`floor_f`/`round_f` are thin
+wrappers over the builtins, and the benchmark geometric mean went from 29.66× to 2.33×
+(`BENCH.md`). The builtin `round` is `Math.round`, which also fixed a fidelity bug: the old
+arithmetic helper rounded negative halves away from zero (`-2.5` → `-3`), the TS original
+gives `-2`.
+
 After those fixes `setuc check setu/math.setu` reports **13 analysis diagnostics** (was 31):
 11 × E4019 (`.push` — still not known to the checker), 1 × E4016 + 1 × E4003 (the one
-int→float division in `mulberry32`). The port itself was switched from `.length` to `.len()`
-(11 sites) once the fix landed, and the differential check still passes 39/39.
+int→float division in `mulberry32`). The differential check still passes 39/39.
 
 The rest of the table is still open on `main`. Every one of them is a language/compiler gap,
 not a bug in RagForge.
@@ -25,8 +34,8 @@ not a bug in RagForge.
 
 | Id | Finding | Evidence | Workaround used in the port | Status |
 |---|---|---|---|---|
-| F1 | No bitwise operators (`&`, `\|`, `^`, `<<`, `>>`, `>>>`) | `let x = 5 & 3` → `E1014 Unexpected character`; the lexer operator table has none | `band`, `bor`, `bxor`, `shr`, `pow2i`, `imul_u` — arithmetic loops | open (costs ~35 000× on `mulberry32`, see BENCH.md) |
-| F2 | No numeric builtins (`Math.sqrt`, `floor`, `round`, `abs`, `log`, `cos`, `PI`, `imul`) | `range(0,3)` → `E3001 Unresolved name`; no stdlib | `sqrt_f` (Newton), `floor_f`, `round_f`, `abs_f`, `ln_f`, `cos_f`, `imul_u` | open |
+| F1 | No bitwise operators (`&`, `\|`, `^`, `<<`, `>>`, `>>>`) | `let x = 5 & 3` → `E1014 Unexpected character`; the lexer operator table has none | native operators now — `band`, `bor`, `bxor`, `shr`, `pow2i`, `idiv` deleted from the port | **fixed** |
+| F2 | No numeric builtins (`Math.sqrt`, `floor`, `round`, `abs`, `log`, `cos`, `PI`, `imul`) | `range(0,3)` → `E3001 Unresolved name`; no stdlib | std.math prelude: `abs min max floor ceil round sqrt ln cos sin` → `Math.*` | **fixed** |
 | F3 | `.length` and `.push` not in the type checker | `xs.length` / `xs.push(1)` → `E4019 Field access on a non-struct` | `.len()` for length (fixed, see above); `.push` still E4019 — runtime is fine, analysis-only | **`.len()` fixed**; `.push` open |
 | F4 | Map literals / Map type | `let m = {"a": 1}` → `E2001 Unexpected token` at `{` | not needed by math.ts | open |
 | F5 | `impl` methods are not emitted by the JS backend | `impl Point { … }` → `E8901 Declaration not emitted by the JavaScript backend yet` | `TopK` class → `struct TopK` + `topk_*` free functions | open |
